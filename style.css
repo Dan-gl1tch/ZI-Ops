@@ -17,3 +17,107 @@
 
 @media(min-width:1001px){.hero{grid-template-columns:minmax(0,1fr) minmax(0,1.04fr);gap:40px}.app-screenshot{max-width:570px}}
 .notes{box-sizing:border-box}.notes summary::before{transition:transform .26s cubic-bezier(.22,1,.36,1)}
+
+/* Responsive refinements: keep the original dark palette and surface hierarchy. */
+html { scroll-padding-top: 88px; }
+.navigation { min-height: 72px; }
+nav { gap: clamp(14px, 2.2vw, 26px); }
+nav a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+}
+nav .nav-download { justify-content: center; }
+nav .nav-download:hover { background: #a3c5fc; color: var(--deep); }
+.button { min-height: 44px; }
+.hero { padding-block: clamp(48px, 6vw, 92px) clamp(40px, 5vw, 72px); }
+.section, .final-cta { padding-block: clamp(44px, 5vw, 72px); }
+.section-heading { gap: 30px; margin-bottom: 28px; }
+.features, .releases { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.feature { min-width: 0; padding: 24px; }
+.feature h3 { margin-top: 11px; }
+.release { min-width: 0; min-height: 194px; padding: 20px; gap: 10px; }
+.release .button { min-height: 44px; }
+.notes summary { min-height: 44px; }
+.notes-body { overscroll-behavior: contain; }
+.notes-body pre { max-width: 100%; }
+.app-screenshot, .app-screenshot img { min-width: 0; }
+.app-screenshot img { display: block; width: 100%; max-width: 100%; height: auto; object-fit: contain; }
+.app-screenshot figcaption { font-size: 12px; }
+.text-link { white-space: normal; }
+.more { max-width: 100%; text-align: center; }
+
+@media (min-width: 1001px) {
+  .releases { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  html { scroll-padding-top: 126px; }
+  .container { width: calc(100% - 32px); }
+  .navigation {
+    position: relative;
+    min-height: auto;
+    padding-block: 10px 8px;
+    gap: 8px;
+  }
+  .navigation .brand { min-height: 44px; gap: 8px; }
+  .navigation .logo { width: 39px; height: 39px; }
+  .navigation nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    width: 100%;
+    justify-content: stretch;
+    font-size: 13px;
+  }
+  .navigation nav a:not(.nav-download) {
+    justify-content: center;
+    padding: 3px 4px;
+    border-radius: 6px;
+    text-align: center;
+    line-height: 1.18;
+  }
+  .navigation nav a:not(.nav-download):hover { background: var(--surface); }
+  .navigation nav .nav-download {
+    position: absolute;
+    top: 10px;
+    right: 0;
+    min-height: 44px;
+    margin-left: 0;
+    padding-inline: 12px;
+    white-space: nowrap;
+  }
+  .nav-download span { margin-left: 6px; }
+  .hero { gap: 25px; padding-block: 38px 34px; }
+  h1 { margin-bottom: 16px; font-size: clamp(35px, 8.6vw, 48px); letter-spacing: -1.6px; }
+  .lead { line-height: 1.65; margin-bottom: 20px; }
+  .download-meta { flex-wrap: wrap; row-gap: 3px; margin-top: 12px; }
+  .actions { gap: 8px; }
+  .actions .button { min-height: 46px; }
+  .app-screenshot { width: 100%; max-width: min(100%, 500px) !important; }
+  .app-screenshot figcaption { margin-top: 7px; }
+  .protocols { padding-block: 15px; }
+  .protocols div { max-width: 100%; overflow-wrap: anywhere; }
+  .section-heading { gap: 11px; margin-bottom: 21px; }
+  .section-heading > p { line-height: 1.5; }
+  .features, .releases { grid-template-columns: minmax(0, 1fr); gap: 11px; }
+  .feature, .release { padding: 17px; }
+  .release { min-height: 0; }
+  .release h3 { font-size: 22px; overflow-wrap: anywhere; }
+  .release .button { width: 100%; font-size: 14px; }
+  .notes summary { padding-inline: 10px; font-size: 14px; }
+  .notes-body { max-height: none; overflow: visible; font-size: 14px; }
+  .guide { gap: 8px; padding: 17px 19px; }
+  .text-link, .footer-links a { display: inline-flex; min-height: 44px; align-items: center; }
+  .history-link { display: flex; width: fit-content; margin-top: 14px; }
+  .footer { gap: 12px; }
+  .footer-links { gap: 5px 16px; }
+  .final-cta { gap: 18px; }
+  .final-cta > .button { width: 100%; }
+}
+
+@media (max-width: 390px) {
+  .navigation nav { font-size: 12px; }
+  .navigation .brand small { font-size: 9px; }
+  .actions .button { width: 100%; }
+}
