@@ -34,18 +34,44 @@ try {
     if ($info.FileVersion -ne $Version -or $info.ProductName -ne 'ZI-Ops' -or $info.LegalCopyright -ne 'danilmine_D47') { throw 'Release EXE metadata is wrong.' }
     $tag = 'ver-' + $Version.Replace('.','_')
     if ($Channel -eq 'dev') { $tag = 'dev-' + $tag }
-    $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     $notes = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $NotesPath).Path)
-    $document = [ordered]@{tag=$tag;channel=$Channel;version=$Version;asset='ZI-Ops.exe';sha256=$hash;size=(Get-Item -LiteralPath $exe).Length;notes=$notes}
-    $bytes = [Text.UTF8Encoding]::new($false).GetBytes(($document | ConvertTo-Json -Compress))
-    $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
-    try { $signature = $key.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1) }
-    finally { $key.Dispose() }
-    if (-not $pub.VerifyData($bytes,$signature,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)) { throw 'Manifest signature check failed.' }
-    $tampered = [byte[]]$bytes.Clone()
-    $tampered[0] = $tampered[0] -bxor 1
-    if ($pub.VerifyData($tampered,$signature,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)) { throw 'Manifest tamper test failed.' }
-    [IO.File]::WriteAllBytes((Join-Path $out 'zi-ops-update.json'),$bytes)
-    [IO.File]::WriteAllBytes((Join-Path $out 'zi-ops-update.sig'),$signature)
-    Write-Output "Manifest verified: $tag, signed public assets only."
+    $stream = [IO.File]::Open($exe,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    try {
+        $size = $stream.Length
+        $magic = [Text.Encoding]::ASCII.GetBytes('ZIOPSUPDATEv1END')
+        if ($size -le 0 -or $magic.Length -ne 16) { throw 'Unexpected release executable.' }
+        if ($size -gt 16) {
+            $tail = [byte[]]::new(16)
+            [void]$stream.Seek(-16,[IO.SeekOrigin]::End)
+            if ($stream.Read($tail,0,$tail.Length) -eq 16 -and [Text.Encoding]::ASCII.GetString($tail) -eq 'ZIOPSUPDATEv1END') {
+                throw 'Executable already contains a signed release trailer. Rebuild before signing.'
+            }
+        }
+        [void]$stream.Seek(0,[IO.SeekOrigin]::Begin)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $hash = [Convert]::ToHexString($sha.ComputeHash($stream)).ToLowerInvariant() }
+        finally { $sha.Dispose() }
+        $manifestChannel = if ($Channel -eq 'dev') { 'beta' } else { 'stable' }
+        $document = [ordered]@{tag=$tag;channel=$manifestChannel;version=$Version;asset='ZI-Ops.exe';sha256=$hash;size=$size;notes=$notes}
+        $data = [Text.UTF8Encoding]::new($false).GetBytes(($document | ConvertTo-Json -Compress))
+        if ($data.Length -gt 262144) { throw 'Release data too large.' }
+        $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+        try { $sig = $key.SignData($data,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1) }
+        finally { $key.Dispose() }
+        if ($sig.Length -ne 384 -or -not $pub.VerifyData($data,$sig,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
+            throw 'Manifest signature check failed.'
+        }
+        if (-not [BitConverter]::IsLittleEndian) { throw 'Expected a little-endian host.' }
+        $len = [BitConverter]::GetBytes([uint32]$data.Length)
+        [void]$stream.Seek(0,[IO.SeekOrigin]::End)
+        try {
+            foreach ($part in @($data,$sig,$len,$magic)) { $stream.Write($part,0,$part.Length) }
+            $stream.Flush($true)
+            if ($stream.Length -ne ($size + $data.Length + 384 + 4 + 16)) { throw 'Embedded manifest corrupted.' }
+        } catch {
+            $stream.SetLength($size)
+            throw
+        }
+    } finally { $stream.Dispose() }
+    Write-Output "Manifest verified and embedded: $tag. Publish only ZI-Ops.exe."
 } finally { $pub.Dispose() }

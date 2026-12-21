@@ -22,11 +22,11 @@ import java.util.Locale
 
 private const val UPDATE_REPO = "Dan-gl1tch/ZI-Ops"
 private const val INSTALL_ASSET = "ZI-Ops.exe"
-private const val MANIFEST_ASSET = "zi-ops-update.json"
-private const val SIGNATURE_ASSET = "zi-ops-update.sig"
 private const val MAX_ASSET = 300L * 1024 * 1024
 private const val MAX_MANIFEST = 320 * 1024
 private const val SIGNATURE_SIZE = 384
+private val TRAILER_MAGIC = "ZIOPSUPDATEv1END".encodeToByteArray()
+private const val TRAILER_FOOTER_SIZE = 20
 
 private fun JsonObject.string(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 private fun JsonObject.flag(key: String) = (this[key] as? JsonPrimitive)?.booleanOrNull == true
@@ -39,10 +39,10 @@ private fun compareUpdateVersions(first: List<Int>, second: List<Int>): Int =
     first.indices.firstOrNull { first[it] != second[it] }?.let { first[it].compareTo(second[it]) } ?: 0
 
 internal data class AppRelease(
-    val version: String, val tag: String, val channel: String, val asset: URI?, val bytes: Long,
-    val manifest: URI?, val signature: URI?
+    val version: String, val tag: String, val channel: String, val asset: URI?, val bytes: Long
 )
-private data class VerifiedAppManifest(val sha: String, val bytes: Long, val notes: String)
+private data class VerifiedAppManifest(val sha: String, val notes: String)
+private data class VerifiedAppArtifact(val wholeSha: String, val notes: String)
 
 private fun parseAppRelease(obj: JsonObject, current: List<Int>, beta: Boolean): AppRelease? {
     if (obj.flag("draft")) return null
@@ -67,11 +67,7 @@ private fun parseAppRelease(obj: JsonObject, current: List<Int>, beta: Boolean):
         return uri to size
     }
     val (exe, size) = find(INSTALL_ASSET)
-    val (manifest, manifestSize) = find(MANIFEST_ASSET)
-    val (signature, signatureSize) = find(SIGNATURE_ASSET)
-    return AppRelease(version, tag, channel, exe, size,
-        manifest.takeIf { manifestSize in 1..MAX_MANIFEST.toLong() },
-        signature.takeIf { signatureSize == SIGNATURE_SIZE.toLong() })
+    return AppRelease(version, tag, channel, exe, size)
 }
 
 internal fun selectAppRelease(raw: String, current: String, beta: Boolean): AppRelease? {
@@ -140,20 +136,7 @@ private val trustedReleaseKey: java.security.PublicKey? by lazy {
     }.getOrNull()
 }
 
-private fun readReleaseMetadata(uri: URI, max: Int): ByteArray {
-    val connection = downloadConnection(uri)
-    try {
-        val announced = connection.contentLengthLong
-        check(announced <= max) { "Слишком большой файл описания релиза." }
-        return connection.inputStream.use { it.readNBytes(max + 1) }.also {
-            check(it.isNotEmpty() && it.size <= max && (announced < 0 || it.size.toLong() == announced)) {
-                "Неверный размер описания релиза."
-            }
-        }
-    } finally { connection.disconnect() }
-}
-
-private fun verifyReleaseManifest(release: AppRelease, bytes: ByteArray, signature: ByteArray,
+private fun verifyReleaseManifest(release: AppRelease, originalSize: Long, bytes: ByteArray, signature: ByteArray,
                                   key: java.security.PublicKey): VerifiedAppManifest {
     check(bytes.size in 1..MAX_MANIFEST && signature.size == SIGNATURE_SIZE) { "Неверный формат манифеста или подписи." }
     val verifier = java.security.Signature.getInstance("SHA256withRSA")
@@ -168,10 +151,71 @@ private fun verifyReleaseManifest(release: AppRelease, bytes: ByteArray, signatu
         manifest.string("channel") == release.channel &&
         manifest.string("version") == release.version &&
         manifest.string("asset") == INSTALL_ASSET &&
-        size != null && size == release.bytes && size in 1..MAX_ASSET &&
+        size != null && size == originalSize && size in 1..MAX_ASSET &&
         hash.matches(Regex("[0-9a-f]{64}"))) { "Подписанный манифест не соответствует выбранному релизу." }
-    return VerifiedAppManifest(hash, size, manifest.string("notes").take(50_000))
+    return VerifiedAppManifest(hash, manifest.string("notes").take(50_000))
 }
+// Hash exactly the verified prefix and the exact trailer bytes already read and authenticated.
+// Pass this whole-file digest to the installer so a later modification cannot change what runs.
+private fun verifyEmbeddedUpdate(release: AppRelease, file: Path, key: java.security.PublicKey): VerifiedAppArtifact {
+    return java.io.RandomAccessFile(file.toFile(), "r").use { input ->
+        val total = input.length()
+        check(total == release.bytes && total in (TRAILER_FOOTER_SIZE + SIGNATURE_SIZE + 2).toLong()..MAX_ASSET) {
+            "Размер EXE не совпал с GitHub или отсутствует встроенная подпись."
+        }
+        val footer = ByteArray(TRAILER_FOOTER_SIZE)
+        input.seek(total - footer.size)
+        input.readFully(footer)
+        check(footer.copyOfRange(4, footer.size).contentEquals(TRAILER_MAGIC)) {
+            "Встроенная подпись обновления не найдена."
+        }
+        val manifestLength = java.nio.ByteBuffer.wrap(footer).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+        check(manifestLength in 1..MAX_MANIFEST) { "Неверная длина манифеста обновления." }
+        val originalSize = total - footer.size - SIGNATURE_SIZE - manifestLength
+        check(originalSize > 0) { "В обновлении отсутствует содержимое EXE." }
+        val manifestBytes = ByteArray(manifestLength)
+        val signatureBytes = ByteArray(SIGNATURE_SIZE)
+        input.seek(originalSize)
+        input.readFully(manifestBytes)
+        input.readFully(signatureBytes)
+        val signed = verifyReleaseManifest(release, originalSize, manifestBytes, signatureBytes, key)
+        val prefix = MessageDigest.getInstance("SHA-256")
+        val whole = MessageDigest.getInstance("SHA-256")
+        input.seek(0)
+        var remaining = originalSize
+        val buffer = ByteArray(64 * 1024)
+        while (remaining > 0) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val n = minOf(buffer.size.toLong(), remaining).toInt()
+            input.readFully(buffer, 0, n)
+            prefix.update(buffer, 0, n)
+            whole.update(buffer, 0, n)
+            remaining -= n
+        }
+        val prefixHex = prefix.digest().joinToString("") { "%02x".format(it) }
+        check(MessageDigest.isEqual(signed.sha.encodeToByteArray(), prefixHex.encodeToByteArray())) {
+            "Контрольная сумма EXE не совпала с подписанным манифестом."
+        }
+        whole.update(manifestBytes)
+        whole.update(signatureBytes)
+        whole.update(footer)
+        VerifiedAppArtifact(whole.digest().joinToString("") { "%02x".format(it) }, signed.notes)
+    }
+}
+
+// Read-only entry point for a local packaging smoke test; no network, settings, or installer.
+internal fun verifyPackagedUpdate(file: Path, tag: String, channel: String, version: String): String {
+    val parsed = checkNotNull(updateVersion(version)) { "Invalid packaged version." }
+    val stem = when (channel) {
+        "stable" -> "ver-"
+        "beta" -> "dev-ver-"
+        else -> error("Invalid packaged channel.")
+    }
+    check(tag == stem + parsed.joinToString("_")) { "Package version, tag, and channel disagree." }
+    val selected = AppRelease(version, tag, channel, null, Files.size(file))
+    return verifyEmbeddedUpdate(selected, file, checkNotNull(trustedReleaseKey) { "No embedded update trust key." }).wholeSha
+}
+
 private val powershell: Path
     get() = Path.of(System.getenv("SystemRoot") ?: "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 private val portableTarget: Path?
@@ -188,15 +232,14 @@ private fun appUpdateProcess(name: String, args: Map<String, String>): ProcessBu
         .apply { environment().putAll(args) }
 }
 private fun updateMarker(settings: Settings): Path = settings.file.toAbsolutePath().normalize().resolveSibling("app-update-pending.json")
-private data class DownloadedUpdate(val executable: Path, val hash: String, val directory: Path)
+private data class DownloadedUpdate(val executable: Path, val directory: Path)
 private fun mb(n: Long) = String.format(Locale.forLanguageTag("ru-RU"), "%.1f МБ", n.coerceAtLeast(0) / 1_000_000.0)
 internal data class UpdateTransfer(val read: Long, val total: Long, val perSecond: Long)
-private fun downloadAppRelease(release: AppRelease, manifest: VerifiedAppManifest, target: Path, progress: (UpdateTransfer) -> Unit): DownloadedUpdate {
+private fun downloadAppRelease(release: AppRelease, target: Path, progress: (UpdateTransfer) -> Unit): DownloadedUpdate {
     check(release.bytes in 1..MAX_ASSET)
     val dir = Files.createTempDirectory(target.parent, ".ziops-update-")
     val output = dir.resolve("replacement.exe")
     try {
-        val md = MessageDigest.getInstance("SHA-256")
         val connection = downloadConnection(checkNotNull(release.asset))
         try {
             val reportedLength = connection.contentLengthLong
@@ -213,7 +256,6 @@ private fun downloadAppRelease(release: AppRelease, manifest: VerifiedAppManifes
                     read += n
                     check(read <= release.bytes) { "Скачано больше данных, чем заявлено." }
                     out.write(buffer, 0, n)
-                    md.update(buffer, 0, n)
                     val now = System.nanoTime()
                     if (now - last >= 250_000_000 || read == release.bytes) {
                         progress(UpdateTransfer(read, release.bytes, (read * 1e9 / (now - start).coerceAtLeast(1)).toLong()))
@@ -223,9 +265,7 @@ private fun downloadAppRelease(release: AppRelease, manifest: VerifiedAppManifes
                 check(read == release.bytes) { "Загрузка прервалась." }
             } }
         } finally { connection.disconnect() }
-        val hash = md.digest().joinToString("") { "%02x".format(it) }
-        check(manifest.bytes == release.bytes && MessageDigest.isEqual(manifest.sha.encodeToByteArray(), hash.encodeToByteArray())) { "Контрольная сумма файла не совпала с подписанным манифестом." }
-        return DownloadedUpdate(output, hash, dir)
+        return DownloadedUpdate(output, dir)
     } catch (error: Exception) {
         runCatching { Files.deleteIfExists(output); Files.deleteIfExists(dir) }
         throw error
@@ -254,7 +294,6 @@ internal class AppUpdateModel(private val settings: Settings) {
             release?.channel == "beta" && settings["app_update_channel"] != "beta" -> "Для этого релиза нужен канал «Бета»."
             portableTarget == null || System.getenv("ZIOPS_PORTABLE_PID")?.toLongOrNull() == null -> "Нужен запуск из исходного переносного EXE."
             release?.asset == null || (release?.bytes ?: 0L) !in 1..MAX_ASSET -> "В релизе нет переносного ZI-Ops.exe."
-            release?.manifest == null || release?.signature == null -> "В релизе нет подписанного манифеста."
             else -> null
         }
     suspend fun refresh() {
@@ -314,24 +353,18 @@ internal class AppUpdateModel(private val settings: Settings) {
         busy = true
         progress = UpdateTransfer(0, chosen.bytes, 0)
         log.clear()
-        log += "Проверяю манифест релиза."
+        log += "Скачиваю ZI-Ops.exe."
         try {
-            val manifest = runInterruptible(Dispatchers.IO) {
-                val signedBytes = readReleaseMetadata(checkNotNull(chosen.manifest), MAX_MANIFEST)
-                val signature = readReleaseMetadata(checkNotNull(chosen.signature), SIGNATURE_SIZE)
-                verifyReleaseManifest(chosen, signedBytes, signature, key)
-            }
-            log += "Скачиваю ZI-Ops.exe."
             coroutineScope {
                 fetched = runInterruptible(Dispatchers.IO) {
-                    downloadAppRelease(chosen, manifest, target) { transfer -> launch { progress = transfer } }
+                    downloadAppRelease(chosen, target) { transfer -> launch { progress = transfer } }
                 }
             }
             val file = checkNotNull(fetched)
-            log += "Проверяю файл по подписанному манифесту."
-            check(MessageDigest.isEqual(file.hash.encodeToByteArray(), manifest.sha.encodeToByteArray()))
+            log += "Проверяю встроенную подпись и файл."
+            val artifact = runInterruptible(Dispatchers.IO) { verifyEmbeddedUpdate(chosen, file.executable, key) }
             val env = mapOf("ZI_UP_FILE" to file.executable.toString(),
-                "ZI_UP_SHA" to manifest.sha, "ZI_UP_VERSION" to chosen.version)
+                "ZI_UP_SHA" to artifact.wholeSha, "ZI_UP_VERSION" to chosen.version)
             runInterruptible(Dispatchers.IO) {
                 val process = appUpdateProcess("app-update-verify.ps1", env)
                     .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
@@ -347,7 +380,7 @@ internal class AppUpdateModel(private val settings: Settings) {
             }
             check(saveBefore()) { "Сохранение настроек отменено." }
             log += "Готовлю замену EXE и перезапуск."
-            val details = buildJsonObject { put("old", APP_VERSION); put("current", chosen.version); put("notes", manifest.notes) }
+            val details = buildJsonObject { put("old", APP_VERSION); put("current", chosen.version); put("notes", artifact.notes) }
             val stageMarker = file.directory.resolve("what-new.json")
             Files.writeString(stageMarker, details.toString())
             val handoff = appUpdateProcess("app-update-install.ps1", env + mapOf(
@@ -429,18 +462,12 @@ internal class AppUpdateModel(private val settings: Settings) {
 internal fun appUpdateSelfTest() {
     fun gh(tag: String, preview: Boolean = false, owner: String = UPDATE_REPO): JsonObject = buildJsonObject {
         put("tag_name", tag); put("draft", false); put("prerelease", preview)
-        putJsonArray("assets") {
-            for ((name, size) in listOf(INSTALL_ASSET to 10, MANIFEST_ASSET to 300, SIGNATURE_ASSET to 384)) {
-                addJsonObject {
-                    put("name", name); put("size", size); put("state", "uploaded")
-                    put("browser_download_url", "https://github.com/$owner/releases/download/$tag/$name")
-                }
-            }
-        }
+        putJsonArray("assets") { addJsonObject {
+            put("name", INSTALL_ASSET); put("size", 1000); put("state", "uploaded")
+            put("browser_download_url", "https://github.com/$owner/releases/download/$tag/$INSTALL_ASSET")
+        } }
     }
-    val stable = gh("ver-2_3_4_0")
-    val beta = gh("dev-ver-2_3_4_1", true)
-    val raw = JsonArray(listOf(beta, stable)).toString()
+    val raw = JsonArray(listOf(gh("dev-ver-2_3_4_1", true), gh("ver-2_3_4_0"))).toString()
     val first = checkNotNull(selectAppRelease(raw, "2.3.3.0", false))
     check(first.version == "2.3.4.0" && first.channel == "stable" && first.asset != null)
     val second = checkNotNull(selectAppRelease(raw, "2.3.4.0", true))
@@ -450,25 +477,43 @@ internal fun appUpdateSelfTest() {
     check(selectAppRelease(JsonArray(listOf(gh("ver-2_3_4_0", owner = "different/Repo"))).toString(),
         "2.3.3.0", false)?.asset == null)
     check(selectAppRelease(JsonArray(listOf(gh("ver-2_3_4_0", true))).toString(), "2.3.3.0", false) == null)
-    // An ephemeral fixture key, never persisted, shipped, or used to sign a release.
     val fixture = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }.generateKeyPair()
-    fun manifest(release: AppRelease, channel: String = release.channel, asset: String = INSTALL_ASSET) = buildJsonObject {
+    fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    fun manifest(release: AppRelease, prefix: ByteArray, channel: String = release.channel, asset: String = INSTALL_ASSET) = buildJsonObject {
         put("tag", release.tag); put("channel", channel); put("version", release.version); put("asset", asset)
-        put("sha256", "9".repeat(64)); put("size", release.bytes); put("notes", "Тестовое изменение.")
+        put("sha256", hash(prefix)); put("size", prefix.size); put("notes", "Тестовое изменение.")
     }.toString().encodeToByteArray()
     fun sign(body: ByteArray) = java.security.Signature.getInstance("SHA256withRSA").run {
         initSign(fixture.private); update(body); sign()
     }
-    val firstBytes = manifest(first)
-    val firstSig = sign(firstBytes)
-    check(verifyReleaseManifest(first, firstBytes, firstSig, fixture.public).notes == "Тестовое изменение.")
-    val secondBytes = manifest(second)
-    check(verifyReleaseManifest(second, secondBytes, sign(secondBytes), fixture.public).bytes == 10L)
-    check(runCatching { verifyReleaseManifest(first, secondBytes, sign(secondBytes), fixture.public) }.isFailure)
-    check(runCatching { verifyReleaseManifest(first, firstBytes + 0x20.toByte(), firstSig, fixture.public) }.isFailure)
-    check(runCatching { verifyReleaseManifest(first, firstBytes, ByteArray(SIGNATURE_SIZE), fixture.public) }.isFailure)
-    val wrongChannel = manifest(first, channel = "beta")
-    check(runCatching { verifyReleaseManifest(first, wrongChannel, sign(wrongChannel), fixture.public) }.isFailure)
-    val wrongAsset = manifest(first, asset = "Replacement.exe")
-    check(runCatching { verifyReleaseManifest(first, wrongAsset, sign(wrongAsset), fixture.public) }.isFailure)
+    fun pack(prefix: ByteArray, manifest: ByteArray, signature: ByteArray = sign(manifest)): ByteArray {
+        val footer = java.nio.ByteBuffer.allocate(TRAILER_FOOTER_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putInt(manifest.size).put(TRAILER_MAGIC).array()
+        return prefix + manifest + signature + footer
+    }
+    val temp = Files.createTempFile("ziops-update-fixture-", ".exe")
+    try {
+        fun verify(release: AppRelease, bytes: ByteArray, advertised: Long = bytes.size.toLong()): VerifiedAppArtifact {
+            Files.write(temp, bytes)
+            return verifyEmbeddedUpdate(release.copy(bytes = advertised), temp, fixture.public)
+        }
+        val prefix = byteArrayOf(77, 90, 42, 44, -1, 0)
+        val betaPrefix = prefix + 17.toByte()
+        val stableManifest = manifest(first, prefix)
+        val stableBytes = pack(prefix, stableManifest)
+        val betaBytes = pack(betaPrefix, manifest(second, betaPrefix))
+        check(verify(first, stableBytes) == VerifiedAppArtifact(hash(stableBytes), "Тестовое изменение."))
+        check(verify(second, betaBytes).wholeSha == hash(betaBytes))
+        check(runCatching { verify(first, betaBytes) }.isFailure)
+        check(runCatching { verify(first, pack(prefix, stableManifest, ByteArray(SIGNATURE_SIZE))) }.isFailure)
+        check(runCatching { verify(first, pack(betaPrefix.copyOf(prefix.size).also { it[2] = 9 }, stableManifest)) }.isFailure)
+        check(runCatching { verify(first, pack(prefix, stableManifest + 0x20.toByte(), sign(stableManifest))) }.isFailure)
+        check(runCatching { verify(first, pack(prefix, manifest(first, prefix, channel = "beta"))) }.isFailure)
+        check(runCatching { verify(first, pack(prefix, manifest(first, prefix, asset = "Replacement.exe"))) }.isFailure)
+        check(runCatching { verify(first, byteArrayOf(4) + stableBytes) }.isFailure)
+        check(runCatching { verify(first, stableBytes + byteArrayOf(4)) }.isFailure)
+        check(runCatching { verify(first, stableBytes.copyOf(stableBytes.size - 1)) }.isFailure)
+        check(runCatching { verify(first, stableBytes, stableBytes.size.toLong() + 1) }.isFailure)
+        check(runCatching { verify(first, prefix) }.isFailure)
+    } finally { Files.deleteIfExists(temp) }
 }

@@ -61,15 +61,25 @@ import java.nio.file.Files
             if (explain) Text("С отметкой используем выбранную папку и в полном, и в выборочном обновлении. Если папка недоступна, программа предложит выбрать другую.",
                 style = MaterialTheme.typography.bodySmall)
         }
-        Section("Канал обновлений") {
+        Section("Версия для обновления") {
             var beta by remember(m.revision) { mutableStateOf(m.settings["app_update_channel"] == "beta") }
-            SmallCheck(beta, "Получать Beta (Dev)", {
-                beta = it
-                m.settings.set("app_update_channel", if (it) "beta" else "stable")
+            fun chooseVersion(dev: Boolean) {
+                if (beta == dev) return
+                beta = dev
+                m.settings.set("app_update_channel", if (dev) "beta" else "stable")
                 m.saveQuietly()
                 m.revision++
-            })
-            Text("Без отметки предлагаются только Stable. С отметкой доступны Stable и тестовые Dev.",
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(onClick = { chooseVersion(false) }) {
+                    Text("Stable", fontWeight = if (!beta) FontWeight.Bold else FontWeight.Normal)
+                }
+                Switch(checked = beta, onCheckedChange = ::chooseVersion)
+                TextButton(onClick = { chooseVersion(true) }) {
+                    Text("Beta (Dev)", fontWeight = if (beta) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+            Text(if (beta) "Доступны версии Stable и тестовые Beta (Dev)." else "Доступны только стабильные версии.",
                 style = MaterialTheme.typography.bodySmall)
         }
         Section("RustMaps API") { SettingsField(m, "api_key", "API Key:", true) }
