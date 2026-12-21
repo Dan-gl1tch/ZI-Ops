@@ -1,78 +1,40 @@
 <!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#1e1e2e">
-  <meta name="description" content="ZI-Ops — управление сервером Rust: вайп, судная ночь, RCON, Query и обновление плагинов. Скачать EXE для Windows.">
-  <title>ZI-Ops — управление сервером Rust</title>
-  <link rel="icon" href="favicon.ico?v=20261126" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256">
-  <link rel="icon" type="image/png" sizes="512x512" href="favicon.png?v=20261126">
-  <link rel="stylesheet" href="style.css?v=20261221-1">
-</head>
-<body>
-  <a class="skip" href="#main">Перейти к содержимому</a>
-  <header class="header">
-    <div class="container navigation">
-      <a class="brand" href="#home" aria-label="ZI-Ops — главная"><span class="logo">ZI</span><span>ZI-Ops<small>ZombiIsland Operations</small></span></a>
-      <nav aria-label="Главное меню">
-        <a href="#home">Главная</a><a href="#about">О программе</a><a href="#versions">Версии</a><a href="#plans">Планы</a>
-        <a class="nav-download" href="https://github.com/Dan-gl1tch/ZI-Ops/releases/download/ver-1_6_2_0/ZI-Ops.exe" data-download>Скачать EXE <span aria-hidden="true">↓</span></a>
-      </nav>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>ZI-Ops — управление Rust-сервером</title><link rel="stylesheet" href="style.css?v=workstation-1"><meta name="theme-color" content="#1e1e2e"><meta name="description" content="ZI-Ops — управление сервером Rust: вайп, судная ночь, RCON, Query и обновление плагинов. Скачать EXE для Windows."><link rel="icon" href="favicon.ico?v=20261126" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256"><link rel="icon" type="image/png" sizes="512x512" href="favicon.png?v=20261126"><link rel="canonical" href="https://dan-gl1tch.github.io/ZI-Ops/"></head>
+<body><a class="skip" href="#main">К содержанию</a>
+<header class="site-header"><div class="wrap top"><a class="brand" href="#main"><span class="mark">ZI</span><strong>ZI-Ops <small>Dan Studio</small></strong></a><nav aria-label="На странице"><a href="#tools">Инструменты</a><a href="#setup">Первый запуск</a><a href="#releases">Версии</a><a href="#history">История</a></nav></div></header>
+<main id="main">
+<section class="hero wrap" aria-labelledby="headline"><div class="hero-copy"><p class="flag"><i></i> УТИЛИТА ДЛЯ RUST · WINDOWS</p><h1 id="headline">Твой сервер.<br><em>Один инструмент.</em></h1><p class="lead">Обновляй плагины, готовь вайпы и отправляй команды через RCON, не прыгая между утилитами.</p><div class="actions"><a class="button primary" data-download="stable" href="https://github.com/Dan-gl1tch/ZI-Ops/releases/latest/download/ZI-Ops.exe">Скачать <span aria-hidden="true">↓</span></a><a class="button" href="#releases">Выбрать версию</a></div><div class="hero-meta"><span>Windows</span><span>Stable / Beta</span></div></div><figure class="app"><img src="zi-ops-plugins.png?v=46dd3c35" width="1000" height="749" alt="ZI-Ops: настоящий экран проверки и обновления плагинов"><figcaption><span>01 / ИНТЕРФЕЙС ПРОГРАММЫ</span><span>Проверка плагинов</span></figcaption></figure></section>
+<div class="wrap strip"><b>Подключения и сервисы</b><span>FTP / FTPS</span><span>WEBRCON</span><span>QUERY</span><span>RUSTMAPS</span></div>
+<section class="wrap block" id="tools"><div class="label"><span>01</span> ИНСТРУМЕНТЫ</div><div class="section-title"><h2>Что в панели управления?</h2><p>Открой нужную вкладку вместо того, чтобы собирать по отдельности FTP-клиент, консоль и список плагинов.</p></div><div class="feature-grid"><article id="wipe-tools"><div class="unit">МОДУЛЬ 01</div><h3>Вайп</h3><p>Подготовь новую карту и server.cfg. До запуска видно, какие файлы и папки будут затронуты.</p></article><article id="plugin-tools"><div class="unit">МОДУЛЬ 02</div><h3>Плагины</h3><p>Сравни установленные и доступные версии Oxide и uMod. Обновляй только выбранное.</p></article><article id="rcon-tools"><div class="unit">МОДУЛЬ 03</div><h3>RCON + Query</h3><p>Вводи команды в консоли вручную или выбирай быстрые команды для Oxide/uMod и Carbon. Смотри ответы в консоли, а публичный статус сервера проверяй через Query.</p></article><article><div class="unit">МОДУЛЬ 04</div><h3>Судная ночь</h3><p>Выбери файлы начала и конца сценария. ZI-Ops сохранит копии затронутых файлов.</p></article><article><div class="unit">МОДУЛЬ 05</div><h3>FTP / FTPS</h3><p>Подключайся по данным из панели хостинга. Проверяй пути перед заменой файлов.</p></article><article><div class="unit">МОДУЛЬ 06</div><h3>Настройка</h3><p>Храни подключения в программе и подключи RustMaps, если нужна генерация карт.</p></article></div></section>
+<section class="wrap block work" id="setup"><div><div class="label"><span>02</span> ПЕРВЫЙ ЗАПУСК</div><h2>От подключения<br> до проверки.</h2><p class="sub">Данные для подключения возьми в панели хостинга. Не передавай свой файл настроек вместе с EXE.</p><a class="button" href="https://github.com/Dan-gl1tch/ZI-Ops/blob/main/DOCUMENTATION.md">Читать документацию ↗</a></div><div class="terminal"><p class="terminal-title">ZI-OPS / БЫСТРЫЙ СТАРТ</p><ol><li><b>Настрой нужные подключения</b><p>Укажи адреса и порты FTP, RCON и Query.</p></li><li><b>Начни с проверки плагинов</b><p>Сравни версии и отметь нужные позиции.</p></li><li><b>Запусти обновление</b><p>Сверь итог и посмотри, какие файлы заменились.</p></li></ol></div></section>
+<section class="wrap block" id="roadmap"><div class="label"><span>03</span> В ПЛАНАХ</div><div class="section-title"><h2>Что будет дальше?</h2></div><div class="roadmap"><article><h3>Linux</h3><p>Подготовить нативную сборку под Linux-системы.</p></article><article><h3>Меньше ошибок</h3><p>Исправлять баги по мере обнаружения на реальных серверах и компьютерах.</p></article><article><h3>Надёжность</h3><p>Улучшить обработку ошибок и устойчивость программы к перебоям.</p></article><article><h3>Отзывчивость</h3><p>Сохранить отзывчивость интерфейса программы во время операций.</p></article></div></section>
+<section class="wrap block" id="releases"><div class="label"><span>04</span> ВЕРСИИ</div><h2>Выбери свою версию.</h2><div class="channels"><article><span class="chip stable">STABLE</span><h3>Основная версия</h3><p>Для повседневной работы. В режиме Stable программа предлагает только стабильные релизы.</p><a class="button primary" data-download="stable" data-label-version href="https://github.com/Dan-gl1tch/ZI-Ops/releases/latest/download/ZI-Ops.exe">Скачать Stable 2.3.3.11 ↓</a></article><article><span class="chip beta">БЕТА · DEV</span><h3>Тестовая версия</h3><p>Чтобы попробовать изменения раньше. Режим Beta (Dev) показывает и тестовые, и стабильные релизы.</p><a class="button" data-download="beta" data-label-version href="https://github.com/Dan-gl1tch/ZI-Ops/releases/download/dev-ver-2_3_3_10/ZI-Ops.exe">Скачать Beta 2.3.3.10 ↓</a></article></div></section>
+<section class="wrap block history" id="history"><div class="label"><span>05</span> ИСТОРИЯ ИЗМЕНЕНИЙ</div><h2>Последние изменения.</h2><div class="changelog" id="recent-releases"><details><summary><strong>2.3.3.11</strong><span class="chip stable">STABLE</span><span class="log-preview" aria-hidden="true">Стабильный выпуск проверенных изменений из Dev 2.3.3.10. При запуске окно открывается по центру и подбирает размер в пределах рабочей области экрана.</span></summary><ul><li>Стабильный выпуск проверенных изменений из Dev 2.3.3.10. При запуске окно открывается по центру и подбирает размер в пределах рабочей области экрана.</li></ul></details><details><summary><strong>2.3.3.10</strong><span class="chip beta">БЕТА</span><span class="log-preview" aria-hidden="true">При запуске окно ZI-Ops открывается по центру рабочего экрана. Размер увеличен на больших экранах и ограничен доступным местом на небольших.</span></summary><ul><li>При запуске окно ZI-Ops открывается по центру рабочего экрана. Размер увеличен на больших экранах и ограничен доступным местом на небольших.</li></ul></details><details><summary><strong>2.3.3.9</strong><span class="chip beta">БЕТА</span><span class="log-preview" aria-hidden="true">По сравнению со стабильной 2.3.3.8 изменилось только оформление: пометка Dev в заголовке окна и цветовой акцент на вкладках. Новых функций нет.</span></summary><ul><li>По сравнению со стабильной 2.3.3.8 изменилось только оформление: пометка Dev в заголовке окна и цветовой акцент на вкладках. Новых функций нет.</li><li>Dev имеет тег <code>dev-ver-2_3_3_9</code> и доступна тем, кто включил Beta (Dev). Формат тот же: один переносимый <code>ZI-Ops.exe</code> со встроенными данными проверки.</li></ul></details></div><div class="history-controls">
+<button class="button" type="button" id="show-all-releases" aria-controls="recent-releases" aria-expanded="false" hidden>Показать все версии</button>
+<button class="button" type="button" id="more-releases" hidden>Загрузить ещё версии</button>
+<a class="button" href="https://github.com/Dan-gl1tch/ZI-Ops/releases">Релизы на GitHub ↗</a>
+<a class="button" href="https://github.com/Dan-gl1tch/ZI-Ops/blob/main/PATCH_NOTES.md">Весь патчноут ↗</a>
+</div><p id="release-status" class="release-status" role="status" aria-live="polite"></p></section>
+</main>
+<footer class="site-footer">
+  <div class="wrap footer-layout">
+    <div class="footer-copy">
+      <p class="footer-brand"><span class="mark" aria-hidden="true">ZI</span><strong>ZI-Ops</strong><span>Автор: danilmine_D47</span></p>
+      <p class="footer-slogan">Меньше рутины, больше времени на сервер.</p>
     </div>
-  </header>
-  <main id="main">
-    <section class="hero container" id="home">
-      <div class="hero-copy">
-        <p class="eyebrow"><span class="dot"></span> ДЛЯ СЕРВЕРОВ RUST</p>
-        <h1>Сервер под<br>вашим <span>контролем.</span></h1>
-        <p class="lead">Вайп, плагины и команды сервера — в одном окне. ZI-Ops помогает с повседневным управлением, чтобы меньше времени уходило на ручную работу.</p>
-        <div class="actions"><a class="button primary" data-download href="https://github.com/Dan-gl1tch/ZI-Ops/releases/download/ver-1_6_2_0/ZI-Ops.exe">Скачать для Windows <span aria-hidden="true">↓</span></a><a class="button secondary" href="#about">Что умеет программа <span aria-hidden="true">↗</span></a></div>
-        <p class="download-meta">Версия <strong data-version>1.6.2.0</strong><span>·</span> EXE <span>·</span> Бесплатно</p>
-      </div>
-      <figure class="app-screenshot" style="margin:0;min-width:0;width:100%;max-width:570px;justify-self:end">
-        <img src="zi-ops-plugins.png?v=46dd3c35" width="1000" height="749" style="display:block;width:100%;max-width:100%;height:auto" alt="Интерфейс ZI-Ops: вкладка «Плагины»" fetchpriority="high">
-        <figcaption>ZI-Ops · Вкладка «Плагины»</figcaption>
-      </figure>
-    </section>
-    <div class="protocols container"><span>Один инструмент. Разные задачи.</span><div>FTP / FTPS <i>·</i> WebRCON <i>·</i> Query <i>·</i> RustMaps</div></div>
-    <section class="section container" id="about">
-      <div class="section-heading"><div><p class="eyebrow">О ПРОГРАММЕ</p><h2>Всё, что нужно<br>для работы с сервером.</h2></div><p>Подключите нужные сервисы в настройках и работайте со своим сервером через понятные вкладки.</p></div>
-      <div class="features">
-        <article class="feature"><span class="feature-number">01 / ВАЙП</span><h3>Новая карта, новый старт</h3><p>Удаление заданных файлов, очистка папок и подготовка server.cfg с новым seed и размером карты. Перед запуском — список действий и полные пути.</p></article>
-        <article class="feature"><span class="feature-number">02 / ПЛАГИНЫ</span><h3>Обновления без лишних замен</h3><p>Сравнение версий и обновление только устаревших плагинов. Новые исходники кастомных плагинов сохраняются в Custom для переноса ваших патчей.</p></article>
-        <article class="feature"><span class="feature-number">03 / RCON + QUERY</span><h3>Команды и состояние сервера</h3><p>Быстрые команды, ручной ввод с подсказками и ответы в консоли. Query показывает публичный статус и обновляется, пока открыта вкладка RCON.</p></article>
-        <article class="feature"><span class="feature-number">04 / СУДНАЯ НОЧЬ</span><h3>Ваш сценарий переключения</h3><p>Выберите файлы для начала и конца ночи. Программа меняет только указанные пути и сохраняет резервные копии затрагиваемых серверных файлов.</p></article>
-      </div>
-      <div class="guide"><div><h3>Первый запуск — с настройки подключений</h3><p>Адреса и порты FTP, RCON и Query берутся из панели хостинга. Для генерации карт нужен ваш RustMaps API Key.</p></div><a class="text-link" href="https://github.com/Dan-gl1tch/ZI-Ops/blob/main/DOCUMENTATION.md" target="_blank" rel="noopener noreferrer">Открыть документацию ↗</a></div>
-    </section>
-    <section class="section container" id="plans">
-      <div class="section-heading"><div><p class="eyebrow">ПЛАНЫ РАЗВИТИЯ</p><h2>Что дальше.</h2></div><p>Дальнейшая работа — над совместимостью, удобством и надёжностью программы.</p></div>
-      <div class="features">
-        <article class="feature"><span class="feature-number">01 / LINUX</span><h3>Поддержка Linux</h3><p>Подготовить версию ZI-Ops для Linux, чтобы пользоваться программой можно было и на этой системе. Сейчас готовая сборка доступна для Windows.</p></article>
-        <article class="feature"><span class="feature-number">02 / ИСПРАВЛЕНИЯ</span><h3>Меньше ошибок</h3><p>Исправлять найденные баги и учитывать сообщения пользователей о проблемах в работе программы.</p></article>
-        <article class="feature"><span class="feature-number">03 / ИНТЕРФЕЙС</span><h3>Более отзывчивая программа</h3><p>Улучшать отзывчивость интерфейса во время длительных операций и сетевых запросов.</p></article>
-        <article class="feature"><span class="feature-number">04 / СТАБИЛЬНОСТЬ</span><h3>Надёжнее в повседневной работе</h3><p>Дорабатывать подключения и файловые операции, уменьшать задержки и улучшать обработку ошибок.</p></article>
-      </div>
-      <p class="plans-note">Это планы дальнейшей разработки. Сроки выпуска пока не определены.</p>
-    </section>
-    <section class="versions-section" id="versions"><div class="container section">
-      <div class="section-heading"><div><p class="eyebrow">ВЕРСИИ</p><h2>Версии и обновления.</h2></div><p>Выберите выпуск, посмотрите изменения и скачайте готовую программу для Windows.</p></div>
-      <p id="release-status" class="release-status" role="status" aria-live="polite">Получаем список версий…</p>
-      <div id="releases" class="releases"><article class="release"><div class="release-heading"><h3>1.6.2.0</h3><span class="badge">Доступный выпуск</span></div><p>Кастомные плагины скачиваются в отдельную папку Custom для доработки, без автоматической замены на сервере.</p><a class="button secondary" href="https://github.com/Dan-gl1tch/ZI-Ops/releases/download/ver-1_6_2_0/ZI-Ops.exe">Скачать EXE ↓</a></article></div>
-      <button id="more-releases" class="button secondary more" hidden type="button">Показать предыдущие версии</button>
-      <a class="text-link history-link" href="https://github.com/Dan-gl1tch/ZI-Ops/blob/main/PATCH_NOTES.md" target="_blank" rel="noopener noreferrer">Полная история изменений ↗</a>
-      <noscript><p class="release-status">Для автоматического списка версий включите JavaScript. EXE 1.6.2.0 доступен по кнопкам скачивания.</p></noscript>
-    </div></section>
-    <section class="container final-cta"><div><p class="eyebrow">ZI-OPS ДЛЯ WINDOWS</p><h2>Меньше рутины.<br>Больше времени на сервер.</h2><p>Скачайте программу, настройте подключения и начните с нужной вкладки.</p></div><a class="button primary" data-download href="https://github.com/Dan-gl1tch/ZI-Ops/releases/download/ver-1_6_2_0/ZI-Ops.exe">Скачать EXE <span data-version>1.6.2.0</span> ↓</a></section>
-  </main>
-  <footer class="footer container"><div><a class="brand" href="#home"><span class="logo">ZI</span><span>ZI-Ops<small>Автор: danilmine_D47</small></span></a></div><div class="footer-links"><a href="https://github.com/Dan-gl1tch/ZI-Ops" target="_blank" rel="noopener noreferrer">GitHub ↗</a><a href="https://t.me/DanStudios47" target="_blank" rel="noopener noreferrer">Telegram ↗</a><a href="https://www.donationalerts.com/r/danilmine_" target="_blank" rel="noopener noreferrer">Поддержать автора ↗</a></div><p>Не передавайте config.json вместе с программой: он может содержать ваши пароли и API-ключ.</p></footer>
-  <script>
-  'use strict';
+    <div class="footer-links" aria-label="Ссылки проекта">
+      <a href="https://github.com/Dan-gl1tch/ZI-Ops">GitHub <span aria-hidden="true">↗</span></a>
+      <a href="https://t.me/DanStudios47">Telegram <span aria-hidden="true">↗</span></a>
+      <a href="https://www.donationalerts.com/r/danilmine_">Поддержать автора <span aria-hidden="true">↗</span></a>
+    </div>
+  </div>
+</footer>
+<script>
+'use strict';
   // JavaScript встроен сюда, чтобы сайт состоял только из двух файлов.
   const REPO = 'Dan-gl1tch/ZI-Ops';
   const API = `https://api.github.com/repos/${REPO}/releases`;
-  const CACHE_KEY = 'zi-ops-releases-v1';
+  const CACHE_KEY = 'zi-ops-releases-v2';
   const CACHE_TTL = 10 * 60 * 1000;
   let releases = [], nextPage = 1;
   const status = document.getElementById('release-status');
@@ -138,83 +100,99 @@
     }
     return container;
   }
-  function animateNotes(details) {
-    const summary = details.querySelector('summary');
-    let animation = null, expanded = false;
-    summary.addEventListener('click', event => {
-      event.preventDefault();
-      expanded = !expanded;
-      const from = details.getBoundingClientRect().height;
-      if (animation) animation.cancel();
-      details.style.height = '';
-      details.style.overflow = 'hidden';
-      details.open = true;
-      const to = expanded ? details.getBoundingClientRect().height : summary.getBoundingClientRect().height;
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || typeof details.animate !== 'function') {
-        details.open = expanded; details.style.overflow = ''; return;
+
+  function makeHistoryEntry(release, latest, expandedList) {
+    const details = make('details', '');
+    details.dataset.releaseId = String(release.id);
+    const summary = make('summary', '');
+    const version = versionOf(release);
+    const flag = release.prerelease ? 'Бета' : release === latest && expandedList ? 'Последняя версия · Stable' : 'Stable';
+    const body = String(release.body || '').trim();
+    const cleanPreview = body.split(/\r?\n/).map(x => x.trim())
+      .find(x => x && !/^(?:#|```|---+$)/.test(x)) || 'Описание выпуска не добавлено.';
+    const preview = make('span', 'log-preview', cleanPreview.replace(/^(?:[-*+]|\d+[.)])\s+/, '').replace(/[*`]/g, ''));
+    preview.setAttribute('aria-hidden', 'true');
+    summary.append(make('strong','',version), make('span','chip ' + (release.prerelease ? 'beta' : 'stable'),flag), preview);
+    const content = formatNotes(body || 'Описание выпуска не добавлено.');
+    if (expandedList) {
+      const row = make('div','history-actions');
+      const asset = exeOf(release);
+      if (asset) {
+        const a = make('a','button','Скачать EXE ↓'); a.href = asset.browser_download_url; row.append(a);
       }
-      animation = details.animate([{height: from + 'px'}, {height: to + 'px'}], {duration:260, easing:'cubic-bezier(.22,1,.36,1)'});
-      animation.onfinish = () => { details.open = expanded; details.style.height = ''; details.style.overflow = ''; animation = null; };
-    });
+      content.append(row);
+    }
+    details.append(summary, content);
+    return details;
   }
+  let showAll = false, hasNext = false;
+  const show = document.getElementById('show-all-releases');
+  const box = document.getElementById('recent-releases');
   function render() {
     const visible = releases.filter(r => !r.draft).sort(compareReleases);
-    const latest = visible.find(r => !r.prerelease && exeOf(r));
-    if (latest) {
-      document.querySelectorAll('[data-version]').forEach(el => el.textContent = versionOf(latest));
-      document.querySelectorAll('[data-download]').forEach(el => el.href = exeOf(latest).browser_download_url);
-    }
     if (!visible.length) return;
+    const stable = visible.find(r => !r.prerelease && exeOf(r));
+    const beta = visible.find(r => r.prerelease && exeOf(r));
+    for (const [channel, rel] of [['stable',stable],['beta',beta]]) {
+      if (!rel) continue;
+      document.querySelectorAll('[data-download="' + channel + '"]').forEach(el => {
+        el.href = exeOf(rel).browser_download_url;
+        if (el.hasAttribute('data-label-version')) el.textContent = 'Скачать ' + (channel === 'stable' ? 'Stable ' : 'Beta ') + versionOf(rel) + ' ↓';
+      });
+    }
+    const opened = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.releaseId));
     const fragment = document.createDocumentFragment();
-    visible.forEach(release => {
-      const card = make('article', 'release' + (release === latest ? ' latest' : ''));
-      const heading = make('div', 'release-heading'); heading.append(make('h3', '', versionOf(release)));
-      if (release === latest) heading.append(make('span', 'badge', 'Последняя версия · Stable'));
-      else if (release.prerelease) heading.append(make('span', 'badge preview-badge', 'Бета'));
-      else heading.append(make('span', 'badge', 'Stable'));
-      card.append(heading);
-      const date = new Date(release.published_at);
-      if (!Number.isNaN(date.getTime())) { const time = make('time', 'release-date', date.toLocaleDateString('ru-RU', {day:'numeric',month:'long',year:'numeric'})); time.dateTime = date.toISOString(); card.append(time); }
-      const body = (release.body || '').trim();
-      if (body) { const details = make('details', 'notes'); details.append(make('summary', '', 'Изменения в версии'), formatNotes(body)); animateNotes(details); card.append(details); }
-      else card.append(make('p', '', 'Описание этого выпуска не добавлено.'));
-      const exe = exeOf(release);
-      if (exe) { const link = make('a', 'button ' + (release === latest ? 'primary' : 'secondary'), 'Скачать EXE ↓'); link.href = exe.browser_download_url; card.append(link); }
-      else card.append(make('p', 'no-exe', 'EXE для этого выпуска не прикреплён.'));
-      fragment.append(card);
-    });
-    document.getElementById('releases').replaceChildren(fragment);
+    for (const rel of (showAll ? visible : visible.slice(0,3))) {
+      const detail = makeHistoryEntry(rel,stable,showAll);
+      detail.open = opened.has(detail.dataset.releaseId);
+      fragment.append(detail);
+    }
+    box.replaceChildren(fragment);
+    show.hidden = visible.length <= 3;
+    show.textContent = showAll ? 'Показать последние три' : 'Показать все версии';
+    show.setAttribute('aria-expanded', String(showAll));
+    more.hidden = !showAll || !hasNext;
   }
-  function saveCache() { try { localStorage.setItem(CACHE_KEY, JSON.stringify({time:Date.now(), releases, nextPage})); } catch {} }
+  function saveCache() {
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify({time:Date.now(), releases, nextPage, hasNext})); } catch {}
+  }
   async function loadPage() {
     more.disabled = true;
-    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 12000);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
     try {
-      const response = await fetch(`${API}?per_page=100&page=${nextPage}`, {headers:{Accept:'application/vnd.github+json'}, signal:controller.signal});
-      if (!response.ok) throw new Error(`GitHub: ${response.status}`);
-      const data = await response.json(); if (!Array.isArray(data)) throw new Error('Неверный ответ');
-      const seen = new Set(releases.map(r => r.id)); releases.push(...data.filter(r => !seen.has(r.id)));
-      const hasNext = /rel="next"/.test(response.headers.get('Link') || '') || data.length === 100;
-      nextPage++; more.hidden = !hasNext; render(); saveCache();
-      status.textContent = releases.length ? 'Список получен из GitHub Releases.' : 'Опубликованных релизов пока нет. Доступна ссылка на EXE 1.6.2.0.';
+      const response = await fetch(API + '?per_page=100&page=' + nextPage,{headers:{Accept:'application/vnd.github+json'},signal:controller.signal});
+      if (!response.ok) throw new Error('GitHub: ' + response.status);
+      const data = await response.json();
+      if (!Array.isArray(data)) throw new Error('Неверный ответ GitHub');
+      const byId = new Map(releases.map(r => [r.id,r]));
+      for (const item of data) byId.set(item.id,item);
+      releases = [...byId.values()];
+      hasNext = /rel="next"/.test(response.headers.get('Link') || '') || data.length === 100;
+      nextPage++;
+      render();
+      status.textContent = releases.length ? '' : 'Список релизов пуст. Доступны ссылки выше.';
+      saveCache();
     } catch {
-      status.textContent = releases.length ? 'Не удалось обновить список. Показаны ранее полученные версии; попробуйте позже.' : 'GitHub временно недоступен. Можно скачать EXE 1.6.2.0 по кнопке ниже.';
+      status.textContent = releases.length ? 'Показан сохранённый список: GitHub пока недоступен.' : 'Не удалось обновить историю. Доступны ссылки на релизы и скачивание.';
     } finally { clearTimeout(timer); more.disabled = false; }
   }
-  more.addEventListener('click', loadPage);
+  more.addEventListener('click',loadPage);
+  show.addEventListener('click',() => {showAll = !showAll; render();});
   function init() {
     try {
-      const cached = JSON.parse(localStorage.getItem(CACHE_KEY));
-      if (cached && Array.isArray(cached.releases) && cached.releases.length && Number.isInteger(cached.nextPage)) {
-        releases = cached.releases; nextPage = cached.nextPage; render();
-        if (Date.now() - cached.time < CACHE_TTL) { more.hidden = releases.length % 100 !== 0; status.textContent = 'Показан недавно полученный список версий.'; return; }
-        // Обновляем с первой страницы, чтобы найти новые релизы.
+      const cache = JSON.parse(localStorage.getItem(CACHE_KEY));
+      if (cache && Array.isArray(cache.releases) && cache.releases.length && Number.isInteger(cache.nextPage)) {
+        releases = cache.releases;
+        hasNext = Boolean(cache.hasNext);
+        nextPage = cache.nextPage;
+        render();
+        if (Date.now() - cache.time < CACHE_TTL) return;
         nextPage = 1;
       }
     } catch {}
     loadPage();
   }
   init();
-  </script>
-</body>
-</html>
+</script>
+</body></html>
