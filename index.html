@@ -169,8 +169,9 @@
     visible.forEach(release => {
       const card = make('article', 'release' + (release === latest ? ' latest' : ''));
       const heading = make('div', 'release-heading'); heading.append(make('h3', '', versionOf(release)));
-      if (release === latest) heading.append(make('span', 'badge', 'Последняя версия'));
-      else if (release.prerelease) heading.append(make('span', 'badge preview-badge', 'Предварительная'));
+      if (release === latest) heading.append(make('span', 'badge', 'Последняя версия · Stable'));
+      else if (release.prerelease) heading.append(make('span', 'badge preview-badge', 'Бета'));
+      else heading.append(make('span', 'badge', 'Stable'));
       card.append(heading);
       const date = new Date(release.published_at);
       if (!Number.isNaN(date.getTime())) { const time = make('time', 'release-date', date.toLocaleDateString('ru-RU', {day:'numeric',month:'long',year:'numeric'})); time.dateTime = date.toISOString(); card.append(time); }
