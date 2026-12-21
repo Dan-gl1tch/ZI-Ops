@@ -16,7 +16,7 @@ try {
     $parent = [IO.Path]::GetDirectoryName($target)
     if (-not [IO.Path]::GetFileName($target).EndsWith('.exe',[StringComparison]::OrdinalIgnoreCase) -or
         [IO.Path]::GetFileName($file) -ne 'replacement.exe' -or
-        -not [IO.Path]::GetFileName($stage).StartsWith('.ziops-update-') -or
+        ([IO.Path]::GetFileName($stage) -cne '.ZI-Ops-Update' -and [IO.Path]::GetFileName($stage) -cnotmatch '^\.ziops-update-[0-9]+$') -or
         [IO.Path]::GetDirectoryName($stage) -ne $parent) { throw 'Invalid installer paths' }
     foreach ($path in @($target,$file,$stage)) {
         if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse paths are not supported' }
