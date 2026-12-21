@@ -9,51 +9,146 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.input.pointer.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import kotlinx.serialization.json.*
 import java.nio.file.Files
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable fun PluginsView(m: DesktopModel) {
+    var showCodes by remember { mutableStateOf(false) }
+    if (showCodes) PluginCodeHelp { showCodes = false }
     var sources by remember(m.revision) { mutableStateOf(m.settings.array("plugins")) }
     var sortColumn by remember { mutableIntStateOf(0) }
     var reverse by remember { mutableStateOf(false) }
+    var selection by remember(m.pluginScanTarget) { mutableStateOf(PluginSelection()) }
+    var custom by remember(m.revision) { mutableStateOf(customPluginKeys(m.settings)) }
+    var folder by remember(m.revision) { mutableStateOf(m.settings["plugins_server_path"]) }
+    val ready = !m.busy && m.pluginScanTarget == pluginScanTarget(m.settings, folder)
+    var pane: LayoutCoordinates? by remember { mutableStateOf(null) }
+    var tableBounds by remember { mutableStateOf(Rect.Zero) }
+    var updateBounds by remember { mutableStateOf(Rect.Zero) }
+    var rollbackBounds by remember { mutableStateOf(Rect.Zero) }
     fun replace(value: JsonArray) { sources = value; m.settings.set("plugins", value) }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().onGloballyPositioned { pane = it }
+        .onPointerEvent(PointerEventType.Press, pass = PointerEventPass.Initial) { event ->
+            val point = event.changes.firstOrNull()?.position
+            val windowPoint = pane?.takeIf { it.isAttached }?.let { coords -> point?.let(coords::localToWindow) }
+            if (event.buttons.isPrimaryPressed && windowPoint != null && !tableBounds.contains(windowPoint) && !updateBounds.contains(windowPoint) && !rollbackBounds.contains(windowPoint)) {
+                if (selection.files.isNotEmpty()) selection = PluginSelection()
+            }
+        }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Section("⌕ Установленные плагины на сервере", Modifier.weight(1.126f)) {
             Spacer(Modifier.height(3.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Путь на сервер"); Input(m, "plugins_server_path", Modifier.width(250.dp))
-                AccentButton("⌕ Проверить версии", !m.busy) { m.work { scanPlugins(m, sources) } }
-                Text("(скачивает .cs файлы, читает версию)", color = hintColor(), style = MaterialTheme.typography.bodySmall)
+                Text("Путь на сервер"); SmallInput(folder, {
+                    folder = it; m.settings.set("plugins_server_path", it); selection = PluginSelection()
+                }, Modifier.width(175.dp).height(27.dp))
+                AccentButton("Проверить версии", !m.busy) {
+                    selection = PluginSelection()
+                    val scanSources = sources
+                    m.work(Job.SCAN) { scanPlugins(m, scanSources) }
+                }
+                Button(onClick = { showCodes = true }, modifier = Modifier.height(32.dp)) { Text("Коды ошибок") }
+                Button(enabled = ready && selection.files.size == 1, onClick = {
+                    selection.files.singleOrNull()?.let { file ->
+                        m.preview(Job.ROLLBACK) { pluginRollbackPlan(m.settings.snapshot(), file, m::pluginLog) }
+                    }
+                }, modifier = Modifier.height(32.dp).onGloballyPositioned { rollbackBounds = it.boundsInWindow() }) { Text("Вернуть прошлый .cs") }
+                Box(Modifier.onGloballyPositioned { updateBounds = it.boundsInWindow() }) {
+                AccentButton("Обновить выбранные (${selection.files.size})", ready && selection.files.isNotEmpty()) {
+                    if (selection.files.isEmpty() || m.pluginScanTarget != pluginScanTarget(m.settings)) return@AccentButton
+                    val snapshot = m.settings.snapshot()
+                    val (queue, missing) = selectedPluginSources(m.pluginRows, selection.files, sources, snapshot["plugins_server_path"])
+                    if (queue.isEmpty()) {
+                        m.pluginLog("Для выбранных плагинов нет однозначных прямых ссылок на .cs: ${missing.joinToString()}")
+                    } else {
+                        val plan = queue.joinToString("\n") { entry ->
+                            val file = entry.jsonObject.getValue("name").jsonPrimitive.content
+                            val row = m.pluginRows.first { it[0] == file }
+                            if (isCustomPlugin(file, row[1], custom)) "$file (только локальная копия)" else file
+                        }
+                        val skipped = if (missing.isEmpty()) "" else "\n\nПропущены (нет однозначной ссылки): ${missing.joinToString()}"
+                        val selectedHasCustom = m.pluginRows.any { it[0] in selection.files && isCustomPlugin(it[0], it[1], custom) }
+                        if (!prepareCustomFolder(snapshot, selectedHasCustom)) return@AccentButton
+                        m.confirm = PendingWork(Job.SELECTED, "Проверить и обновить только эти плагины в ${snapshot["plugins_server_path"].ifBlank { "oxide/plugins/" }}?\n\n$plan$skipped") {
+                            m.publish { m.pluginOperation = "Выборочное обновление"; m.pluginsChecked = 0; m.pluginsTotal = queue.size }
+                            processPlugins(snapshot, queue, true, m::pluginLog) { done, total ->
+                                m.publish { m.pluginsChecked = done; m.pluginsTotal = total }
+                            }
+                        }
+                    }
+                }
+                }
             }
             Spacer(Modifier.height(4.dp))
             val headers = listOf("Файл", "Название", "Автор", "Текущая", "Последняя", "Кастомный", "Статус")
-            Column(Modifier.weight(1f).fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.onSurfaceVariant).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                Row(Modifier.fillMaxWidth().height(27.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                    headers.forEachIndexed { index, name -> Box(Modifier.weight(1f).fillMaxHeight().clickable {
-                        if (sortColumn == index) reverse = !reverse else { sortColumn = index; reverse = false }
-                    }, contentAlignment = Alignment.Center) { Text(name + if (sortColumn == index) (if (reverse) " ▼" else " ▲") else "", fontWeight = FontWeight.Bold) } }
+            Column(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { tableBounds = it.boundsInWindow() }.border(1.dp, MaterialTheme.colorScheme.onSurfaceVariant).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                val divider = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+                Row(Modifier.fillMaxWidth().height(27.dp).padding(end = 12.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                    headers.forEachIndexed { index, name ->
+                        Box(Modifier.weight(1f).fillMaxHeight().drawBehind {
+                            if (index < headers.lastIndex) drawLine(divider, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height))
+                            drawLine(divider, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f))
+                        }.clickable {
+                            if (sortColumn == index) reverse = !reverse else { sortColumn = index; reverse = false }
+                        }.padding(horizontal = 4.dp), contentAlignment = if (index < 3) Alignment.CenterStart else Alignment.Center) {
+                            Text(name + if (sortColumn == index) (if (reverse) " ▼" else " ▲") else "", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
                 val scroll = rememberScrollState()
                 Box(Modifier.weight(1f)) {
-                    Column(Modifier.fillMaxSize().padding(end = 12.dp).verticalScroll(scroll)) {
-                        val sorted = m.pluginRows.sortedBy { it.getOrElse(sortColumn) { "" }.lowercase() }.let { if (reverse) it.reversed() else it }
-                        sorted.forEach { row -> Row(Modifier.fillMaxWidth().heightIn(min = 30.dp)) {
-                            row.forEachIndexed { index, text ->
-                                Box(Modifier.weight(1f).height(30.dp).padding(horizontal = 4.dp), contentAlignment = if (index == 5) Alignment.Center else Alignment.CenterStart) {
+                    Box(Modifier.fillMaxSize().onPointerEvent(PointerEventType.Press) {
+                        if (it.buttons.isPrimaryPressed) selection = PluginSelection()
+                    })
+                    Column(Modifier.fillMaxWidth().padding(end = 12.dp).verticalScroll(scroll)) {
+                        val sorted = remember(m.pluginRows, sortColumn, reverse, custom) { sortPluginRows(m.pluginRows, sortColumn, reverse, custom) }
+                        val visibleFiles = remember(sorted) { sorted.map { it[0] } }
+                        sorted.forEach { row -> key(row[0]) {
+                            val file = row[0]
+                            val checked = isCustomPlugin(file, row[1], custom)
+                            val chosen = file in selection.files
+                            val foreground = if (chosen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            Row(Modifier.fillMaxWidth().heightIn(min = 30.dp).then(
+                                if (chosen) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier
+                            )) {
+                                row.forEachIndexed { index, text ->
+                                    val cell = Modifier.weight(1f).height(30.dp).drawBehind {
+                                        if (index < row.lastIndex) drawLine(divider, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height))
+                                        drawLine(divider, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f))
+                                    }
                                     if (index == 5) {
-                                        val key = row[0].removeSuffix(".cs").lowercase()
-                                        val custom = m.settings.array("custom_plugins").map { it.jsonPrimitive.content }.toSet()
-                                        Box(Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surface)
-                                            .border(2.dp, MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(4.dp))
-                                            .semantics { role = Role.Checkbox; stateDescription = if (key in custom) "Кастомный" else "Обычный"; contentDescription = "Кастомный плагин ${row[0]}" }
-                                            .clickable {
-                                                val next = if (key in custom) custom - key else custom + key
-                                                m.settings.set("custom_plugins", JsonArray(next.map(::JsonPrimitive))); m.revision++
-                                            }, contentAlignment = Alignment.Center) {
-                                            if (key in custom) UiGlyph(Glyph.Close, Modifier.size(12.dp), MaterialTheme.colorScheme.onSurface)
+                                        Box(cell, contentAlignment = Alignment.Center) {
+                                            Box(Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surface)
+                                                .border(2.dp, MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(4.dp))
+                                                .semantics { contentDescription = "Кастомный плагин $file" }
+                                                .toggleable(checked, enabled = !m.busy, role = Role.Checkbox) {
+                                                    custom = setCustomPlugin(m.settings, file, row[1], it)
+                                                }, contentAlignment = Alignment.Center) {
+                                                if (checked) UiGlyph(Glyph.Close, Modifier.size(12.dp), MaterialTheme.colorScheme.onSurface)
+                                            }
                                         }
-                                    } else Text(text, maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                                    } else {
+                                        var shift by remember { mutableStateOf(false) }
+                                        var ctrl by remember { mutableStateOf(false) }
+                                        Box(cell.onPointerEvent(PointerEventType.Press, pass = PointerEventPass.Initial) {
+                                            shift = it.keyboardModifiers.isShiftPressed
+                                            ctrl = it.keyboardModifiers.isCtrlPressed
+                                        }.clickable(enabled = ready) {
+                                            selection = selection.click(file, visibleFiles, shift, ctrl)
+                                            shift = false; ctrl = false
+                                        }.semantics { selected = chosen }.padding(horizontal = 4.dp), contentAlignment = if (index < 3) Alignment.CenterStart else Alignment.Center) {
+                                            Text(text, color = foreground, maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
                                 }
                             }
                         } }
@@ -90,23 +185,65 @@ import java.nio.file.Files
                 Spacer(Modifier.weight(1f))
                 AccentButton("▣ Обновить все", !m.busy) {
                     m.pluginOperation = "Обработано"; m.pluginsChecked = 0; m.pluginsTotal = sources.size
-                    m.work { processPlugins(m.settings, sources, true, m::pluginLog) { done, total -> m.publish { m.pluginsChecked = done; m.pluginsTotal = total } } }
+                    val snapshot = m.settings.snapshot()
+                    if (!prepareCustomFolder(snapshot, sources.isNotEmpty() && customPluginKeys(snapshot).isNotEmpty())) return@AccentButton
+                    m.work(Job.UPDATE) { processPlugins(snapshot, sources, true, m::pluginLog) { done, total -> m.publish { m.pluginsChecked = done; m.pluginsTotal = total } } }
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(18.dp).border(1.dp, MaterialTheme.colorScheme.outline).background(MaterialTheme.colorScheme.surfaceVariant)) {
-            if (m.pluginsTotal > 0) LinearProgressIndicator(progress = { m.pluginsChecked.toFloat() / m.pluginsTotal }, modifier = Modifier.fillMaxSize())
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            Status(m, barWidth = 220.dp)
+            if (m.activeJob?.pluginProgress == true && m.pluginsTotal > 0) {
+                val done = m.pluginsChecked.coerceIn(0, m.pluginsTotal)
+                Text("$done из ${m.pluginsTotal}", style = MaterialTheme.typography.bodySmall)
+            }
         }
-        Text("${m.pluginOperation}: ${m.pluginsChecked}/${m.pluginsTotal}", Modifier.align(Alignment.End), style = MaterialTheme.typography.bodySmall)
         ResizableLogPanel(m, 3, 180f)
     }
 }
+@Composable private fun PluginCodeHelp(onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Коды проверки и обновления") },
+        text = {
+            Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((code, description) in pluginDiagnosticHelp) {
+                    Column {
+                        Text(code, fontWeight = FontWeight.Bold)
+                        Text(description, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text("FTP 550 и HTTP 404 — ответы сервера, не коды ZI-Ops. Успешная замена файла по FTP не подтверждает загрузку плагина в Oxide.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { Button(onClick = onClose) { Text("Закрыть") } }
+    )
+}
+
+private val pluginDiagnosticHelp = listOf(
+    "ZI-FTP-STAGE" to "FTP не принял временный файл. Замены не было.",
+    "ZI-FTP-STAGE-VERIFY" to "Временный файл не читается или повреждён. Замены не было.",
+    "ZI-FTP-RENAME" to "FTP отказал в замене. Старый файл не удалён.",
+    "ZI-FTP-FINAL-VERIFY" to "FTP принял замену, но итоговый файл не удалось подтвердить.",
+    "ZI-SOURCE-HTTP" to "Сайт-источник вернул HTTP-ошибку при скачивании.",
+    "ZI-PLUGIN-CHECK" to "Не удалось проверить плагин. Подробности в логе.",
+    "ZI-PLUGIN-UPDATE" to "Обновление не подтверждено. Подробности в логе."
+)
+
+internal fun pluginProgressFraction(checked: Int, total: Int): Float? =
+    if (total <= 0) null else checked.coerceIn(0, total).toFloat() / total
+
 private val sourceWeights = listOf(1.1f, 5.2f, 1.6f, 1.4f)
 
 private fun scanPlugins(m: DesktopModel, sources: JsonArray) {
-    m.publish { m.pluginsChecked = 0; m.pluginsTotal = 0; m.pluginOperation = "Проверено"; m.pluginRows = emptyList() }
-    ServerFiles(m.settings).use { server ->
-        val folder = remotePath(server.base, m.settings["plugins_server_path"].ifBlank { "oxide/plugins/" })
+    val settings = m.settings.snapshot()
+    val target = pluginScanTarget(settings)
+    m.publish { m.pluginScanTarget = null; m.pluginsChecked = 0; m.pluginsTotal = 0; m.pluginOperation = "Проверено"; m.pluginRows = emptyList() }
+    ServerFiles(settings).use { server ->
+        val folder = remotePath(server.base, settings["plugins_server_path"].ifBlank { "oxide/plugins/" })
         val entries = server.ftp.listFiles(folder)
         check(server.ftp.replyCode in 200..299) { "Не удалось прочитать папку плагинов" }
         val files = entries.filter { it.isFile && it.name.endsWith(".cs", true) }
@@ -123,7 +260,7 @@ private fun scanPlugins(m: DesktopModel, sources: JsonArray) {
             for (file in files) {
                 check(!Thread.currentThread().isInterrupted)
                 val installed = runCatching { pluginInfo(server.read("$folder/${file.name}").decodeToString()) ?: error("Не найдена Info") }
-                val source = sources.firstOrNull { it.jsonObject["name"]?.jsonPrimitive?.content?.removeSuffix(".cs").equals(file.name.removeSuffix(".cs"), true) }?.jsonObject
+                val source = sources.firstOrNull { ((it as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull?.removeSuffix(".cs").equals(file.name.removeSuffix(".cs"), true) }?.jsonObject
                 jobs.add(completion.submit(java.util.concurrent.Callable {
                     val info = installed.getOrNull()
                     if (info == null) {
@@ -132,10 +269,11 @@ private fun scanPlugins(m: DesktopModel, sources: JsonArray) {
                     } else {
                         var latest = "—"; var status = "Неизвестно"
                         if (source != null) runCatching {
-                            val url = source["url"]?.jsonPrimitive?.content.orEmpty()
-                            val fetched = pluginInfo(versionDownload(url, m::pluginLog).decodeToString()) ?: error("Версия не найдена")
-                            require(fetched.name.equals(info.name, true)) { "По ссылке другой плагин" }
-                            latest = fetched.version; status = pluginVersionStatus(latest, info.version)
+                            val url = (source["url"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            val result = m.readOnlyVersionChecks.check(info, url, m::pluginLog)
+                            latest = result.info.version
+                            status = pluginVersionStatus(latest, info.version)
+                            if (result.cached) status += " (кэш)"
                         }.onFailure { if (it is InterruptedException) throw it; status = "Неизвестно"; m.pluginLog("${file.name}: ${it.message}") }
                         listOf(file.name, info.name, info.author, info.version, latest, "", status)
                     }
@@ -143,6 +281,7 @@ private fun scanPlugins(m: DesktopModel, sources: JsonArray) {
                 while (true) collect(completion.poll() ?: break)
             }
             while (rows.size < files.size) collect(completion.take())
+            m.publish { m.pluginScanTarget = target }
         } finally { jobs.forEach { if (!it.isDone) it.cancel(true) } }
     }
 }

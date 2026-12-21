@@ -19,9 +19,11 @@ import java.util.concurrent.atomic.AtomicInteger
 
 val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
-class Settings(val file: Path) {
+class Settings private constructor(val file: Path, loadExisting: Boolean) {
+    constructor(file: Path) : this(file, true)
+    @Synchronized internal fun snapshot(): Settings = Settings(file, false).also { it.values.putAll(values) }
     private val values = linkedMapOf<String, JsonElement>()
-    init { if (Files.exists(file)) load(file) }
+    init { if (loadExisting && Files.exists(file)) load(file) }
     @Synchronized fun load(path: Path) {
         val loaded = json.parseToJsonElement(Files.readString(path)).jsonObject
         values.clear()
@@ -156,6 +158,50 @@ fun remotePath(base: String, relative: String): String {
     return "/" + (base.trim('/') + "/" + clean).split('/').filter { it.isNotEmpty() && it != "." }.joinToString("/")
 }
 
+// A wipe target must be strictly below the server base, not an alias for it.
+fun wipeTarget(base: String, relative: String): String {
+    val target = remotePath(base, relative)
+    require(target != remotePath(base, ".")) { "Wipe target must be below the FTP base directory: $relative" }
+    return target
+}
+
+fun ftpChildPath(parent: String, name: String): String {
+    require(name.isNotEmpty() && name != "." && name != ".." &&
+        name.none { it in "/\\*?[]\r\n\u0000" }) { "Invalid name in FTP listing" }
+    return parent.trimEnd('/') + "/" + name
+}
+
+internal open class FtpStageFailure(val diagnostic: String, message: String, val serverReply: Int? = null) : java.io.IOException(message)
+internal class FtpReplaceRefused(target: String, reply: Int? = null) : FtpStageFailure(
+    "ZI-FTP-RENAME", "FTP refused to replace by rename: $target (old file was not deleted)", reply
+)
+
+fun stageFtpReplacement(
+    target: String,
+    bytes: ByteArray,
+    store: (String, ByteArray) -> Boolean,
+    read: (String) -> ByteArray,
+    rename: (String, String) -> Boolean,
+    remove: (String) -> Unit
+) {
+    check(!Thread.currentThread().isInterrupted) { "FTP write cancelled" }
+    val temp = ftpChildPath(target.substringBeforeLast('/', ""), ".zi-ops-" + java.util.UUID.randomUUID() + ".part")
+    var installed = false
+    try {
+        if (!store(temp, bytes)) throw FtpStageFailure("ZI-FTP-STAGE", "FTP не принял временный файл: $target")
+        val staged = try { read(temp) } catch (error: Exception) {
+            if (error is InterruptedException) throw error
+            throw FtpStageFailure("ZI-FTP-STAGE-VERIFY", "Не удалось прочитать временный файл: ${error.message}").apply { initCause(error) }
+        }
+        if (!staged.contentEquals(bytes)) throw FtpStageFailure("ZI-FTP-STAGE-VERIFY", "Содержимое временного файла не совпало: $target")
+        check(!Thread.currentThread().isInterrupted) { "FTP write cancelled" }
+        if (!rename(temp, target)) throw FtpReplaceRefused(target)
+        installed = true
+    } finally {
+        if (!installed) runCatching { remove(temp) }
+    }
+}
+
 class ServerFiles(settings: Settings) : Closeable {
     val ftp: FTPClient = if (settings.flag("ftps")) FTPSClient(false).apply { isEndpointCheckingEnabled = true } else FTPClient()
     val base = settings["ftp_base"].ifBlank { "/" }
@@ -173,12 +219,31 @@ class ServerFiles(settings: Settings) : Closeable {
             check(ftp.changeWorkingDirectory(base)) { "Базовая папка FTP не найдена" }
         } catch (error: Exception) { close(); throw error }
     }
+    fun fileExists(path: String): Boolean {
+        val parent = path.substringBeforeLast('/').ifBlank { "/" }
+        val name = path.substringAfterLast('/')
+        val files = ftp.listFiles(parent)
+        check(ftp.replyCode in 200..299) { "Cannot list FTP directory $parent (FTP ${ftp.replyCode})" }
+        val file = files.firstOrNull { it.name == name } ?: return false
+        check(file.isFile && !file.isSymbolicLink) { "Expected a regular FTP file: $path" }
+        return true
+    }
+    fun readIfExists(path: String): ByteArray? = if (fileExists(path)) read(path) else null
     fun read(path: String): ByteArray = java.io.ByteArrayOutputStream().use {
         check(ftp.retrieveFile(path, it)) { "Не удалось скачать $path" }; it.toByteArray()
     }
     fun write(path: String, bytes: ByteArray) {
-        check(!Thread.currentThread().isInterrupted) { "Операция остановлена" }
-        check(ftp.storeFile(path, bytes.inputStream())) { "Не удалось записать $path" }
+        stageFtpReplacement(path, bytes,
+            { temporary, content ->
+                if (!ftp.storeFile(temporary, content.inputStream())) {
+                    throw FtpStageFailure("ZI-FTP-STAGE", "FTP не принял временный файл: $path", ftp.replyCode)
+                }
+                true
+            },
+            ::read, { from, to ->
+                if (!ftp.rename(from, to)) throw FtpReplaceRefused(to, ftp.replyCode)
+                true
+            }, { ftp.deleteFile(it) })
     }
     fun deleteTree(path: String) {
         check(!Thread.currentThread().isInterrupted) { "Операция остановлена" }
@@ -187,7 +252,7 @@ class ServerFiles(settings: Settings) : Closeable {
         check(ftp.replyCode in 200..299) { "Не удалось прочитать $path" }
         for (file in files) {
             if (file.name in listOf(".", "..")) continue
-            val child = "$path/${file.name}"
+            val child = ftpChildPath(path, file.name)
             check(!file.isSymbolicLink) { "Обнаружена символьная ссылка $child" }
             if (file.isDirectory) deleteTree(child) else check(ftp.deleteFile(child)) { "Не удалось удалить $child" }
         }

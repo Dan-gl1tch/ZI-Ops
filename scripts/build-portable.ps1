@@ -1,4 +1,4 @@
-param([string]$ProjectRoot = (Join-Path $PSScriptRoot '..'))
+﻿param([string]$ProjectRoot = (Join-Path $PSScriptRoot '..'), [string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $ProjectRoot = [IO.Path]::GetFullPath($ProjectRoot)
@@ -8,7 +8,7 @@ $versionText = Get-Content -LiteralPath (Join-Path $ProjectRoot 'src/main/resour
 $version = [regex]::Match($versionText, '(?m)^app\.version\s*=\s*(\d+\.\d+\.\d+\.\d+)\s*$').Groups[1].Value
 if (-not $version) { throw 'Package version not found.' }
 $temporary = Join-Path $ProjectRoot 'build\portable'
-$out = Join-Path $ProjectRoot 'dist'
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $ProjectRoot 'dist' }
 [IO.Directory]::CreateDirectory($temporary) | Out-Null
 [IO.Directory]::CreateDirectory($out) | Out-Null
 $payload = Join-Path $temporary 'Payload.zip'
@@ -25,6 +25,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("ZI-Ops")]
 [assembly: AssemblyProduct("ZI-Ops")]
 [assembly: AssemblyCompany("danilmine_D47")]
+[assembly: AssemblyCopyright("danilmine_D47")]
 [assembly: AssemblyVersion("$version")]
 [assembly: AssemblyFileVersion("$version")]
 internal static class PayloadInfo { public const string Hash = "$hash"; }

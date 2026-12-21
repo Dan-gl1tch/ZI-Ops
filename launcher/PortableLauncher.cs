@@ -40,6 +40,8 @@ internal static class PortableLauncher
             start.WorkingDirectory = selfDirectory;
             start.UseShellExecute = false;
             start.Arguments = JoinArguments(args);
+            start.EnvironmentVariables["ZIOPS_PORTABLE_PATH"] = Assembly.GetExecutingAssembly().Location;
+            start.EnvironmentVariables["ZIOPS_PORTABLE_PID"] = Process.GetCurrentProcess().Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             using (Process child = Process.Start(start))
             {
                 child.WaitForExit();

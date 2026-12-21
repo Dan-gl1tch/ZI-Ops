@@ -1,0 +1,12 @@
+.gradle/
+.gradle-user/
+.kotlin/
+build/
+tools/
+config.json
+Custom/
+backups/
+*.log
+.idea/
+*.iml
+dist/

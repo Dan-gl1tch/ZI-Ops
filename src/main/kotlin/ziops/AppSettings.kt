@@ -36,3 +36,21 @@ fun openApplicationSettings(directory: Path = applicationDataDirectory(), legacy
     }
     return settings
 }
+
+data class DesktopSettings(val settings: Settings, val recovery: Boolean = false)
+
+fun openDesktopSettings(
+    directory: Path = applicationDataDirectory(),
+    legacy: List<Path> = legacySettingsCandidates()
+): DesktopSettings {
+    return try {
+        DesktopSettings(openApplicationSettings(directory, legacy))
+    } catch (error: Exception) {
+        // Keep the original file intact even if it is corrupt or inaccessible.
+        val backupSettings = directory.resolve("recovery").resolve("config.json")
+        val recovered = runCatching { Settings(backupSettings) }.getOrElse {
+            Settings(backupSettings.resolveSibling("config-" + java.util.UUID.randomUUID() + ".json"))
+        }
+        DesktopSettings(recovered, recovery = true)
+    }
+}

@@ -28,11 +28,15 @@ import java.nio.file.*
                 Check(m, "wipe_random_seed", "Случайный seed", Modifier.width(235.dp))
                 Text("Seed:", Modifier.width(70.dp)); Input(m, "wipe_seed", Modifier.width(132.dp))
                 Button(onClick = { randomSeed(m) }) { Text("1 Сгенерировать seed") }
-                Button(onClick = { generateMap(m) }) { Text("2 Генерировать на RustMaps") }
+                Button(enabled = !m.busy, onClick = { generateMap(m) }) { Text("2 Генерация / проверка RustMaps") }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Размер карты:", Modifier.width(225.dp)); Input(m, "wipe_worldsize", Modifier.width(72.dp))
                 Text("(например: 3000, 3500, 4250, 5000 — как на rustmaps.com)", color = hintColor())
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (m.mapResult.isNotEmpty()) Text(m.mapResult, style = MaterialTheme.typography.bodySmall)
+                else Text("После отправки ZI-Ops сама проверит готовность карты.", color = hintColor(), style = MaterialTheme.typography.bodySmall)
             }
             Text("▤ Если шаблон не указан — seed скопируется в буфер обмена", color = hintColor())
             Check(m, "wipe_restart", "Отправить рестарт через RCON после очистки")
@@ -47,7 +51,7 @@ import java.nio.file.*
         FileList(m, "wipe_folders", "Папки для очистки", Modifier.weight(1f))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             AccentButton("▶ Запустить вайп", !m.busy) {
-                m.preview {
+                m.preview(Job.WIPE) {
                     if (m.settings.flag("wipe_random_seed")) randomSeed(m)
                     val plan = wipePlan(m.settings)
                     plan.first to {
@@ -66,10 +70,15 @@ import java.nio.file.*
     }
 }
 private fun randomSeed(m: DesktopModel) { m.settings.set("wipe_seed", kotlin.random.Random.nextInt(1, Int.MAX_VALUE).toString()); m.revision++ }
-private fun generateMap(m: DesktopModel) = m.work {
-    val seed = m.settings["wipe_seed"].toInt(); val size = m.settings["wipe_worldsize"].toInt()
-    require(seed > 0 && size in 1000..10000)
-    m.log(download("https://api.rustmaps.com/v4/maps", m.settings["api_key"], buildJsonObject { put("seed", seed); put("size", size) }.toString()).decodeToString())
+private fun generateMap(m: DesktopModel) {
+    if (m.busy) return
+    val seed = m.settings["wipe_seed"].toIntOrNull()
+    val size = m.settings["wipe_worldsize"].toIntOrNull()
+    if (seed == null || seed <= 0 || size == null || size !in 1000..6000) {
+        m.append(0, "RustMaps: seed должен быть больше нуля, размер карты — от 1000 до 6000 м.")
+        return
+    }
+    m.checkRustMap(RustMapSpec(seed, size))
 }
 
 @Composable private fun FileList(m: DesktopModel, key: String, label: String, modifier: Modifier) {
@@ -121,8 +130,8 @@ private fun generateMap(m: DesktopModel) = m.work {
             Text("Меняются только точные файлы из списка. Остальные файлы и папки не удаляются.", color = hintColor())
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AccentButton("Включить судную ночь", !m.busy, yellow) { m.preview { judgmentPlan(m.settings, rows, true, m::log) } }
-            AccentButton("Выключить судную ночь", !m.busy, green) { m.preview { judgmentPlan(m.settings, rows, false, m::log) } }
+            AccentButton("Включить судную ночь", !m.busy, yellow) { m.preview(Job.JUDGMENT_START) { judgmentPlan(m.settings, rows, true) { m.publish { m.append(1, it) } } } }
+            AccentButton("Выключить судную ночь", !m.busy, green) { m.preview(Job.JUDGMENT_STOP) { judgmentPlan(m.settings, rows, false) { m.publish { m.append(1, it) } } } }
             Spacer(Modifier.weight(1f)); Status(m)
         }
         ResizableLogPanel(m, 1, 230f)
@@ -145,7 +154,7 @@ private fun generateMap(m: DesktopModel) = m.work {
         Section("Подключение") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (m.connected) "Подключено" else "Не подключено", fontWeight = FontWeight.Bold, modifier = Modifier.width(112.dp))
-                Button(enabled = !m.busy, onClick = { m.work { m.rcon.connect(m.settings) } }) { Text("◉ Подключиться") }
+                Button(enabled = !m.busy, onClick = { m.work(Job.RCON_CONNECT) { m.rcon.connect(m.settings) } }) { Text("◉ Подключиться") }
                 Button(onClick = { m.rcon.close(); m.connected = false }) { Text("✖ Отключиться") }
                 Button(enabled = !m.busy, onClick = { m.send("status") }) { Text("🧪 Проверить") }
             }
@@ -159,7 +168,7 @@ private fun generateMap(m: DesktopModel) = m.work {
                 AccentButton("♟ Статус", !m.busy, purple) { m.send("status") }
                 AccentButton("▧ Seed", !m.busy, purple) { m.send("server.seed") }
                 AccentButton("⬟ Остановить", !m.busy, MaterialTheme.colorScheme.error) {
-                    m.confirm = "Остановить сервер командой quit?" to { m.rcon.send("quit") }
+                    m.confirm = PendingWork(Job.STOP, "Остановить сервер командой quit?") { m.rcon.send("quit") }
                 }
             }
         }
@@ -179,7 +188,7 @@ private fun generateMap(m: DesktopModel) = m.work {
                 Text("Размер:", Modifier.width(84.dp)); Input(m, "wipe_worldsize", Modifier.width(72.dp))
                 Text("Таймер:", Modifier.width(132.dp)); Input(m, "wipe_restart_sec", Modifier.width(72.dp)); Spacer(Modifier.weight(1f))
                 AccentButton("▧ Сменить seed/worldsize + Restart", !m.busy) {
-                    m.preview {
+                    m.preview(Job.RESTART) {
                         if (m.settings.flag("rcon_random_seed")) randomSeed(m)
                         val seed = m.settings["wipe_seed"].toInt(); val size = m.settings["wipe_worldsize"].toInt(); val time = m.settings["wipe_restart_sec"].toInt()
                         require(seed > 0 && size in 1000..10000 && time >= 0)

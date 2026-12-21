@@ -24,7 +24,9 @@ compose.desktop {
         mainClass = "ziops.MainKt"
         nativeDistributions {
             modules("java.net.http", "java.naming", "jdk.crypto.ec", "jdk.unsupported", "java.management")
-            targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Exe)
+            if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Exe)
+            }
             packageName = "ZI-Ops"
             // jpackage accepts three numbers; the application and portable EXE use the full version.
             packageVersion = appVersion.split(".").take(3).joinToString(".")

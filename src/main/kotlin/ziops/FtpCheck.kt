@@ -35,7 +35,7 @@ fun ftpListing(path: String, entries: List<FtpEntry>): String = buildString {
 fun checkFtp(m: DesktopModel) {
     if (m.busy) return
     m.ftpResult = "Подключение к FTP…"
-    m.work {
+    m.work(Job.FTP) {
         try {
             val result = ServerFiles(m.settings).use { server ->
                 val current = server.ftp.printWorkingDirectory() ?: error("FTP не вернул текущую папку")

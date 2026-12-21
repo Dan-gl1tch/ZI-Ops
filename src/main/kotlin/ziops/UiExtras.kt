@@ -103,7 +103,7 @@ private val noticeSections = listOf(
         Section("Консоль сервера • поток WebRCON") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (m.connected) "Подключено" else "Не подключено", Modifier.weight(1f))
-                Button(enabled = !m.busy, onClick = { m.work { m.rcon.connect(m.settings) } }) { Text("Подключиться") }
+                Button(enabled = !m.busy, onClick = { m.work(Job.RCON_CONNECT) { m.rcon.connect(m.settings) } }) { Text("Подключиться") }
                 Button(onClick = { m.rcon.close() }) { Text("Отключиться") }
                 Button(onClick = { m.logs[6].clear() }) { Text("Очистить") }
             }

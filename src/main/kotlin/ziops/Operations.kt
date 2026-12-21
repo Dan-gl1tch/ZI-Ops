@@ -13,22 +13,20 @@ import java.time.format.DateTimeFormatter
 private fun lines(text: String) = text.lineSequence().map(String::trim).filter { it.isNotEmpty() && !it.startsWith('#') }.toList()
 private fun backupRoot(): Path = Path.of("backups", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))).also { Files.createDirectories(it) }
 private fun backup(server: ServerFiles, target: String, root: Path) {
-    val entries = server.ftp.listFiles(target)
-    if (entries.isEmpty()) {
-        check(server.ftp.replyCode in listOf(226, 250, 550)) { "Не удалось проверить $target" }
-        return
-    }
-    check(entries.size == 1 && entries[0].isFile) { "Ожидался обычный файл $target" }
-    val local = root.resolve(target.trimStart('/')).normalize()
-    require(local.startsWith(root))
+    val content = server.readIfExists(target) ?: return
+    backupBytes(target, root, content)
+}
+private fun backupBytes(target: String, root: Path, content: ByteArray) {
+    val local = localBackupPath(root, target)
     Files.createDirectories(local.parent)
-    Files.write(local, server.read(target))
+    Files.write(local, content)
+    Files.writeString(local.resolveSibling(local.fileName.toString() + ".path.txt"), target)
 }
 
 fun wipePlan(s: Settings): Pair<String, () -> Unit> {
     val base = s["ftp_base"].ifBlank { "/" }
-    val files = lines(s["wipe_files"]).map { remotePath(base, it) }.distinct()
-    val folders = lines(s["wipe_folders"]).map { remotePath(base, it) }.distinct()
+    val files = lines(s["wipe_files"]).map { wipeTarget(base, it) }.distinct()
+    val folders = lines(s["wipe_folders"]).map { wipeTarget(base, it) }.distinct()
     require(files.isNotEmpty() || folders.isNotEmpty() || s.flag("wipe_change_seed")) { "Список вайпа пуст" }
     val copySeed = s.flag("wipe_change_seed") && s["wipe_cfg_template"].isBlank()
     val cfg = if (s.flag("wipe_change_seed") && !copySeed) {
@@ -48,8 +46,9 @@ fun wipePlan(s: Settings): Pair<String, () -> Unit> {
         ServerFiles(s).use { server ->
             for (path in files) {
                 check(!Thread.currentThread().isInterrupted) { "Операция остановлена" }
-                val matches = server.ftp.listFiles(path)
-                if (matches.isNotEmpty()) { check(matches.all { it.isFile }); check(server.ftp.deleteFile(path)) { "Не удалось удалить $path" } }
+                if (server.fileExists(path)) {
+                    check(server.ftp.deleteFile(path)) { "FTP delete failed: $path" }
+                }
             }
             for (path in folders) {
                 check(!Thread.currentThread().isInterrupted) { "Операция остановлена" }
@@ -58,7 +57,7 @@ fun wipePlan(s: Settings): Pair<String, () -> Unit> {
                 for (entry in contents) {
                     if (entry.name in listOf(".", "..")) continue
                     check(!entry.isSymbolicLink) { "Символьная ссылка в $path" }
-                    val child = "$path/${entry.name}"
+                    val child = ftpChildPath(path, entry.name)
                     if (entry.isDirectory) server.deleteTree(child) else check(server.ftp.deleteFile(child)) { "Не удалось удалить $child" }
                 }
             }
@@ -69,46 +68,24 @@ fun wipePlan(s: Settings): Pair<String, () -> Unit> {
 }
 
 fun judgmentPlan(s: Settings, rows: JsonArray, start: Boolean, log: (String) -> Unit): Pair<String, () -> Unit> {
-    data class Entry(val target: String, val content: ByteArray?)
-    val base = s["ftp_base"].ifBlank { "/" }
-    val entries = rows.mapNotNull { element ->
-        val row = element.jsonObject
-        val on = row["start"]?.jsonPrimitive?.booleanOrNull == true
-        val off = row["end"]?.jsonPrimitive?.booleanOrNull == true
-        if (!on && !off) return@mapNotNull null
-        val local = Path.of(row.getValue("local").jsonPrimitive.content)
-        val folder = row.getValue("folder").jsonPrimitive.content
-        val target = remotePath(base, folder.trimEnd('/') + "/" + local.fileName)
-        Entry(target, if (if (start) on else off) Files.readAllBytes(local) else null)
-    }
-    require(entries.isNotEmpty()) { "Нет отмеченных файлов" }
-    require(entries.map { it.target.lowercase() }.distinct().size == entries.size) { "Повторяются пути файлов" }
-    return entries.joinToString("\n") { "${if (it.content == null) "Удалить" else "Загрузить"} ${it.target}" } to {
-        ServerFiles(s).use { server ->
-            val root = backupRoot()
-            entries.forEach { backup(server, it.target, root) }
-            for (entry in entries) {
-                if (entry.content != null) server.write(entry.target, entry.content)
-                else if (server.ftp.listFiles(entry.target).isNotEmpty()) check(server.ftp.deleteFile(entry.target)) { "Не удалось удалить ${entry.target}" }
-                log(entry.target)
-            }
-            log("Завершено. Резервные копии: ${root.toAbsolutePath()}")
-        }
-    }
+    val entries = judgmentEntries(s["ftp_base"].ifBlank { "/" }, rows, start)
+    val preview = entries.joinToString("\n") { "${if (it.content == null) "Удалить" else "Загрузить"} ${it.target}" }
+    return preview to { executeJudgment(entries, { FtpJudgmentFiles(ServerFiles(s)) }, backupRoot(), log) }
 }
 
 fun processPlugins(s: Settings, rows: JsonArray, update: Boolean, log: (String) -> Unit, progress: (Int, Int) -> Unit = { _, _ -> }) {
-    val custom = (s.array("custom_plugins").map { it.jsonPrimitive.content } + lines(s["custom_plugins_text"]))
-        .map { it.removeSuffix(".cs").lowercase().replace(" ", "") }.toSet()
+    val custom = customPluginKeys(s)
+    var verified = 0; var local = 0; var unchanged = 0; var failed = 0; var unverified = 0
     ServerFiles(s).use { server ->
         for ((index, element) in rows.withIndex()) {
-            val row = element.jsonObject
-            val filename = row["name"]?.jsonPrimitive?.content.orEmpty().let { if (it.endsWith(".cs")) it else "$it.cs" }
+            val row = element as? JsonObject ?: JsonObject(emptyMap())
+            val filename = (row["name"] as? JsonPrimitive)?.contentOrNull.orEmpty().let { if (it.endsWith(".cs", true)) it else "$it.cs" }
             try {
                 require(filename != ".cs" && '/' !in filename && '\\' !in filename) { "Неверное имя плагина" }
                 val folder = row["remote"]?.jsonPrimitive?.content.orEmpty().ifBlank { s["plugins_server_path"].ifBlank { "oxide/plugins" } }
                 val target = remotePath(server.base, if (folder.endsWith(".cs", true)) folder else folder.trimEnd('/') + "/$filename")
-                val installed = pluginInfo(server.read(target).decodeToString()) ?: error("Не найдена Info в установленном файле")
+                val installedBytes = server.read(target)
+                val installed = pluginInfo(installedBytes.decodeToString()) ?: error("Не найдена Info в установленном файле")
                 val url = row["url"]?.jsonPrimitive?.content.orEmpty()
                 require(url.isNotBlank()) { "Не задана прямая ссылка на .cs" }
                 val downloaded = versionDownload(url, log)
@@ -117,21 +94,59 @@ fun processPlugins(s: Settings, rows: JsonArray, update: Boolean, log: (String) 
                 val newer = compareVersions(latest.version, installed.version) > 0
                 log("$filename: ${installed.version} → ${latest.version}${if (newer) " • есть обновление" else " • актуален"}")
                 if (update && newer) {
-                    val key = filename.removeSuffix(".cs").lowercase().replace(" ", "")
-                    if (key in custom || installed.name.lowercase().replace(" ", "") in custom) {
-                        val path = Path.of("Custom", latest.version, filename)
-                        Files.createDirectories(path.parent); Files.write(path, downloaded)
+                    if (isCustomPlugin(filename, installed.name, custom)) {
+                        val path = saveCustomPlugin(s, latest.version, filename, downloaded)
+                        local++
                         log("Кастомная версия сохранена: ${path.toAbsolutePath()}")
                     } else {
-                        backup(server, target, backupRoot())
-                        server.write(target, downloaded)
-                        log("Обновлён $filename")
+                        check(server.fileExists(target) && server.read(target).contentEquals(installedBytes)) {
+                            "Серверный файл изменился во время проверки. Замена не выполнялась."
+                        }
+                        backupBytes(target, backupRoot(), installedBytes)
+                        val result = replacePluginAndReadBack(server, target, installedBytes, downloaded)
+                        val refusal = result.renameRefused
+                        val reply = refusal?.serverReply?.let { " (FTP $it)" }.orEmpty()
+                        when (result.state) {
+                            PluginReplacementState.VERIFIED -> {
+                                verified++
+                                val suffix = if (refusal == null) "" else " Сервер сообщил об отказе$reply, но чтение подтвердило новые байты."
+                                log("$filename: файл заменён и проверен по FTP, версия ${latest.version}.$suffix Загрузку проверь в консоли Oxide.")
+                                try {
+                                    rememberPluginReplacement(s, target, installedBytes, downloaded)
+                                } catch (error: Exception) {
+                                    log("$filename: быстрый откат недоступен: ${error.message}. Обычная резервная копия сохранена.")
+                                }
+                            }
+                            PluginReplacementState.OLD_FILE -> {
+                                failed++
+                                val reason = if (refusal == null) "FTP принял запрос, но файл не изменился" else "FTP отказал в замене$reply"
+                                log("$filename: [ZI-FTP-RENAME] НЕ обновлён. $reason; чтение подтвердило прежний файл.")
+                            }
+                            PluginReplacementState.UNVERIFIED -> {
+                                unverified++
+                                val response = if (refusal == null) "FTP принял замену" else "FTP сообщил об отказе$reply"
+                                log("$filename: [ZI-FTP-FINAL-VERIFY] $response, но итоговый файл не подтверждён: ${result.details}.")
+                            }
+                        }
                     }
+                } else if (update) {
+                    unchanged++
+                    log("$filename: не заменён, новой версии нет.")
                 }
-            } catch (error: Exception) { if (error is InterruptedException) throw error; log("$filename: ${error.message}") }
+            } catch (error: FtpStageFailure) {
+                failed++
+                val code = error.serverReply?.let { " (FTP $it)" }.orEmpty()
+                log("$filename: [${error.diagnostic}] НЕ обновлён$code. ${error.message}; замена не выполнялась.")
+            } catch (error: Exception) {
+                if (error is InterruptedException) throw error
+                failed++
+                val code = if (error is HttpFailure) "ZI-SOURCE-HTTP" else if (update) "ZI-PLUGIN-UPDATE" else "ZI-PLUGIN-CHECK"
+                log("$filename: [$code] ${if (update) "Обновление не подтверждено" else "Ошибка проверки"}: ${error.message}")
+            }
             finally { progress(index + 1, rows.size) }
         }
     }
+    if (update) log("Итог: проверено после замены — $verified; сохранено локально — $local; без изменений — $unchanged; ошибки — $failed; замена без подтверждения — $unverified.")
 }
 
 fun queryServer(s: Settings): String {
@@ -179,6 +194,20 @@ fun queryDetails(s: Settings): Map<String, String> {
 }
 
 fun selfTest() {
+    pluginTableSelfTest()
+    rustMapsSelfTest()
+    appUpdateSelfTest()
+    val customTestFolder = Files.createTempDirectory("zi-custom-folder-test")
+    try { customPluginFolderSelfTest(customTestFolder) } finally { Files.deleteIfExists(customTestFolder) }
+    readOnlyVersionChecksTest()
+    check(pluginProgressFraction(4, 4) == 1f)
+    check(pluginProgressFraction(0, 0) == null)
+    check(pluginProgressFraction(4, 0) == null)
+    check(pluginProgressFraction(0, 4) == 0f)
+    check(pluginProgressFraction(2, 4) == 0.5f)
+    check(pluginProgressFraction(-1, 4) == 0f)
+    check(pluginProgressFraction(9, 4) == 1f)
+    judgmentSelfTest()
     check(APP_VERSION.matches(Regex("\\d+(\\.\\d+){3}")))
     check(pluginVersionStatus("2.0", "1.0") == "Обновление")
     check(pluginVersionStatus("1.0", "2.0") == "Сверх последнего")
@@ -231,6 +260,39 @@ fun selfTest() {
     check(remotePath("/server", "oxide/plugins/A.cs") == "/server/oxide/plugins/A.cs")
     check(runCatching { remotePath("/server", "../bad") }.isFailure)
     check(runCatching { remotePath("/server", "*") }.isFailure)
+    for (alias in listOf(".", "./", ".//.", "././")) {
+        check(runCatching { wipeTarget("/", alias) }.isFailure)
+        check(runCatching { wipeTarget("/instance//./rust/", alias) }.isFailure)
+    }
+    check(wipeTarget("/instance/rust", "./oxide/data") == "/instance/rust/oxide/data")
+    check(ftpChildPath("/oxide", "Test.cs") == "/oxide/Test.cs")
+    for (name in listOf(".", "..", "../bad", "sub/file", "sub\\file", "x\r\nDELE y")) {
+        check(runCatching { ftpChildPath("/oxide", name) }.isFailure)
+    }
+    val target = "/oxide/plugins/Test.cs"
+    val oldPlugin = byteArrayOf(1, 2)
+    val newPlugin = byteArrayOf(3, 4)
+    for (fault in listOf("upload", "verify", "rename", "none")) {
+        val remote = mutableMapOf(target to oldPlugin)
+        val result = runCatching {
+            stageFtpReplacement(target, newPlugin,
+                { path, data ->
+                    check(path != target && path.endsWith(".part"))
+                    remote[path] = if (fault == "verify") byteArrayOf(3) else data
+                    fault != "upload"
+                },
+                remote::getValue,
+                { from, to ->
+                    if (fault == "rename") false
+                    else { remote[to] = remote.remove(from)!!; true }
+                },
+                { path -> check(path != target); remote.remove(path) }
+            )
+        }
+        check(result.isSuccess == (fault == "none"))
+        check(remote.keys == setOf(target))
+        check(remote.getValue(target).contentEquals(if (fault == "none") newPlugin else oldPlugin))
+    }
     check(compareVersions("1.10.0", "1.9.9") > 0)
     check(compareVersions("1.0", "1.0.0") == 0)
     check(pluginInfo("[Info(\"Test\", \"Author\", \"1.2.3\")]") == PluginInfo("Test", "1.2.3", "Author"))
@@ -255,6 +317,18 @@ fun selfTest() {
     check(runCatching { openApplicationSettings(failedDirectory, listOf(broken)) }.isFailure)
     check(!Files.exists(failedDirectory.resolve("config.json")))
     check(Files.readString(broken) == "{ invalid json")
+    Files.createDirectories(failedDirectory)
+    val damaged = failedDirectory.resolve("config.json")
+    Files.writeString(damaged, "{ invalid json")
+    val recovery = openDesktopSettings(failedDirectory, emptyList())
+    check(recovery.recovery && recovery.settings.file != damaged)
+    recovery.settings.set("theme", "light")
+    recovery.settings.save()
+    check(Files.readString(damaged) == "{ invalid json")
+    check(openDesktopSettings(failedDirectory, emptyList()).settings["theme"] == "light")
+    Files.delete(recovery.settings.file)
+    Files.delete(recovery.settings.file.parent)
+    Files.delete(damaged); Files.delete(failedDirectory)
     Files.delete(broken)
     Files.delete(privateDirectory.resolve("config.json")); Files.delete(privateDirectory)
     Files.delete(path); Files.delete(dir)

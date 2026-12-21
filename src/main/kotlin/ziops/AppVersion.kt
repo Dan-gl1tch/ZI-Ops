@@ -8,3 +8,6 @@ val APP_VERSION: String = java.util.Properties().run {
         require(version.matches(Regex("\\d+(\\.\\d+){3}"))) { "Application version must contain four numbers" }
     }
 }
+
+val APP_RELEASE_CHANNEL: String = VersionResource::class.java.getResourceAsStream("/app-release-channel.txt")
+    ?.use { it.bufferedReader().readText().trim() }?.takeIf { it == "dev" } ?: "stable"

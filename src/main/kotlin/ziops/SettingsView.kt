@@ -42,6 +42,36 @@ import java.nio.file.Files
             SettingsField(m, "query_host", "Адрес:"); SettingsField(m, "query_port", "Query-порт:")
             Text("Обновление во вкладке RCON каждые 10 секунд. Укажите порт из панели хостинга.")
         }
+        Section("Кастомные плагины") {
+            var folder by remember(m.revision) { mutableStateOf(m.settings[CUSTOM_FOLDER]) }
+            var permanent by remember(m.revision) { mutableStateOf(m.settings.flag(CUSTOM_PERMANENT)) }
+            var explain by remember { mutableStateOf(false) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(folder.ifBlank { "Папка не выбрана" }, Modifier.weight(1f), maxLines = 1)
+                Button(enabled = !m.busy, onClick = {
+                    chooseCustomFolder(folder)?.let { folder = it.toString(); m.settings.set(CUSTOM_FOLDER, folder) }
+                }) { Text("Выбрать папку") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallCheck(permanent, "Постоянная", { permanent = it; m.settings.set(CUSTOM_PERMANENT, it) })
+                TextButton(onClick = { explain = !explain }) { Text("?") }
+            }
+            Text("Без отметки папка запрашивается один раз на обновление. Кастомные .cs не загружаются на FTP.",
+                style = MaterialTheme.typography.bodySmall)
+            if (explain) Text("С отметкой используем выбранную папку и в полном, и в выборочном обновлении. Если папка недоступна, программа предложит выбрать другую.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        Section("Канал обновлений") {
+            var beta by remember(m.revision) { mutableStateOf(m.settings["app_update_channel"] == "beta") }
+            SmallCheck(beta, "Получать Beta (Dev)", {
+                beta = it
+                m.settings.set("app_update_channel", if (it) "beta" else "stable")
+                m.saveQuietly()
+                m.revision++
+            })
+            Text("Без отметки предлагаются только Stable. С отметкой доступны Stable и тестовые Dev.",
+                style = MaterialTheme.typography.bodySmall)
+        }
         Section("RustMaps API") { SettingsField(m, "api_key", "API Key:", true) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { m.save() }) { Text("▣ Сохранить настройки") }

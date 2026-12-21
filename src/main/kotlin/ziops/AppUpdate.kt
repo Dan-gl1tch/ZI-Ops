@@ -1,0 +1,474 @@
+package ziops
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.LinkOption
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.Locale
+
+private const val UPDATE_REPO = "Dan-gl1tch/ZI-Ops"
+private const val INSTALL_ASSET = "ZI-Ops.exe"
+private const val MANIFEST_ASSET = "zi-ops-update.json"
+private const val SIGNATURE_ASSET = "zi-ops-update.sig"
+private const val MAX_ASSET = 300L * 1024 * 1024
+private const val MAX_MANIFEST = 320 * 1024
+private const val SIGNATURE_SIZE = 384
+
+private fun JsonObject.string(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+private fun JsonObject.flag(key: String) = (this[key] as? JsonPrimitive)?.booleanOrNull == true
+private fun updateVersion(text: String): List<Int>? {
+    val raw = text.split('.')
+    if (raw.size != 4 || raw.any { !it.matches(Regex("0|[1-9][0-9]{0,5}")) }) return null
+    return raw.map { it.toInt() }
+}
+private fun compareUpdateVersions(first: List<Int>, second: List<Int>): Int =
+    first.indices.firstOrNull { first[it] != second[it] }?.let { first[it].compareTo(second[it]) } ?: 0
+
+internal data class AppRelease(
+    val version: String, val tag: String, val channel: String, val asset: URI?, val bytes: Long,
+    val manifest: URI?, val signature: URI?
+)
+private data class VerifiedAppManifest(val sha: String, val bytes: Long, val notes: String)
+
+private fun parseAppRelease(obj: JsonObject, current: List<Int>, beta: Boolean): AppRelease? {
+    if (obj.flag("draft")) return null
+    val tag = obj.string("tag_name")
+    val (channel, number) = when {
+        tag.startsWith("dev-ver-") && beta -> "beta" to tag.removePrefix("dev-ver-")
+        tag.startsWith("ver-") && !obj.flag("prerelease") -> "stable" to tag.removePrefix("ver-")
+        else -> return null
+    }
+    val version = number.replace('_', '.')
+    val parsed = updateVersion(version) ?: return null
+    if (number != parsed.joinToString("_") || compareUpdateVersions(parsed, current) <= 0) return null
+    val assets = (obj["assets"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+    fun find(name: String): Pair<URI?, Long> {
+        val asset = assets.singleOrNull { it.string("name") == name && it.string("state") == "uploaded" } ?: return null to 0
+        val uri = runCatching { URI.create(asset.string("browser_download_url")) }.getOrNull()
+            ?.takeIf {
+                officialAsset(it, initial = true) && it.query == null && it.fragment == null &&
+                    it.rawPath.equals("/$UPDATE_REPO/releases/download/$tag/$name", false)
+            }
+        val size = asset.string("size").toLongOrNull() ?: 0L
+        return uri to size
+    }
+    val (exe, size) = find(INSTALL_ASSET)
+    val (manifest, manifestSize) = find(MANIFEST_ASSET)
+    val (signature, signatureSize) = find(SIGNATURE_ASSET)
+    return AppRelease(version, tag, channel, exe, size,
+        manifest.takeIf { manifestSize in 1..MAX_MANIFEST.toLong() },
+        signature.takeIf { signatureSize == SIGNATURE_SIZE.toLong() })
+}
+
+internal fun selectAppRelease(raw: String, current: String, beta: Boolean): AppRelease? {
+    val entries = json.parseToJsonElement(raw) as? JsonArray ?: return null
+    val currentParts = updateVersion(current) ?: return null
+    return entries.filterIsInstance<JsonObject>().mapNotNull { parseAppRelease(it, currentParts, beta) }
+        .maxWithOrNull(Comparator { a, b ->
+            compareUpdateVersions(checkNotNull(updateVersion(a.version)), checkNotNull(updateVersion(b.version)))
+                .takeIf { it != 0 } ?: (a.channel == "stable").compareTo(b.channel == "stable")
+        })
+}
+
+private fun officialAsset(uri: URI, initial: Boolean): Boolean {
+    if (!uri.scheme.equals("https", true) || uri.port !in setOf(-1, 443) || uri.userInfo != null) return false
+    val githubSource = uri.host.equals("github.com", true) &&
+        uri.path.orEmpty().startsWith("/$UPDATE_REPO/releases/download/", ignoreCase = true)
+    return githubSource || !initial && uri.host?.lowercase() in setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com")
+}
+private fun openUpdateConnection(uri: URI): HttpURLConnection =
+    (uri.toURL().openConnection() as HttpURLConnection).apply {
+        instanceFollowRedirects = false
+        connectTimeout = 12_000
+        readTimeout = 20_000
+        setRequestProperty("User-Agent", "ZI-Ops/$APP_VERSION")
+    }
+private fun discoverAppRelease(beta: Boolean): AppRelease? {
+    // Listing, rather than /latest, is necessary because GitHub excludes pre-releases from /latest.
+    val connection = openUpdateConnection(URI.create("https://api.github.com/repos/$UPDATE_REPO/releases?per_page=100"))
+    try {
+        connection.setRequestProperty("Accept", "application/vnd.github+json")
+        val response = connection.responseCode
+        if (response == 404) return null
+        if (response != 200) throw IOException("GitHub: HTTP $response")
+        val limit = 8 * 1024 * 1024
+        val bytes = connection.inputStream.use { it.readNBytes(limit + 1) }
+        check(bytes.size <= limit) { "Слишком большой ответ GitHub." }
+        return selectAppRelease(bytes.decodeToString(), APP_VERSION, beta)
+    } finally { connection.disconnect() }
+}
+
+private fun downloadConnection(first: URI): HttpURLConnection {
+    var current = first
+    repeat(5) { attempt ->
+        check(officialAsset(current, initial = attempt == 0)) { "Недоверенный адрес скачивания." }
+        val connection = openUpdateConnection(current)
+        try {
+            val status = connection.responseCode
+            if (status == 200) return connection
+            if (status !in setOf(301, 302, 303, 307, 308)) throw IOException("Скачивание: HTTP $status")
+            current = current.resolve(checkNotNull(connection.getHeaderField("Location")) { "Нет адреса перенаправления." })
+        } catch (error: Exception) {
+            connection.disconnect()
+            throw error
+        }
+        connection.disconnect()
+    }
+    error("Слишком много перенаправлений.")
+}
+private val trustedReleaseKey: java.security.PublicKey? by lazy {
+    runCatching {
+        val der = checkNotNull(AppUpdateModel::class.java.getResourceAsStream("/app-update-public-key.txt"))
+            .use { Base64.getDecoder().decode(it.readNBytes(4097).decodeToString().trim()) }
+        val key = java.security.KeyFactory.getInstance("RSA").generatePublic(java.security.spec.X509EncodedKeySpec(der))
+        check((key as java.security.interfaces.RSAPublicKey).modulus.bitLength() == 3072) { "Incorrect update key size" }
+        key
+    }.getOrNull()
+}
+
+private fun readReleaseMetadata(uri: URI, max: Int): ByteArray {
+    val connection = downloadConnection(uri)
+    try {
+        val announced = connection.contentLengthLong
+        check(announced <= max) { "Слишком большой файл описания релиза." }
+        return connection.inputStream.use { it.readNBytes(max + 1) }.also {
+            check(it.isNotEmpty() && it.size <= max && (announced < 0 || it.size.toLong() == announced)) {
+                "Неверный размер описания релиза."
+            }
+        }
+    } finally { connection.disconnect() }
+}
+
+private fun verifyReleaseManifest(release: AppRelease, bytes: ByteArray, signature: ByteArray,
+                                  key: java.security.PublicKey): VerifiedAppManifest {
+    check(bytes.size in 1..MAX_MANIFEST && signature.size == SIGNATURE_SIZE) { "Неверный формат манифеста или подписи." }
+    val verifier = java.security.Signature.getInstance("SHA256withRSA")
+    verifier.initVerify(key)
+    verifier.update(bytes)
+    check(verifier.verify(signature)) { "Подпись манифеста обновления не подтверждена." }
+    val manifest = json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)) as? JsonObject
+        ?: error("Неверный формат подписанного манифеста.")
+    val size = (manifest["size"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+    val hash = manifest.string("sha256")
+    check(manifest.string("tag") == release.tag &&
+        manifest.string("channel") == release.channel &&
+        manifest.string("version") == release.version &&
+        manifest.string("asset") == INSTALL_ASSET &&
+        size != null && size == release.bytes && size in 1..MAX_ASSET &&
+        hash.matches(Regex("[0-9a-f]{64}"))) { "Подписанный манифест не соответствует выбранному релизу." }
+    return VerifiedAppManifest(hash, size, manifest.string("notes").take(50_000))
+}
+private val powershell: Path
+    get() = Path.of(System.getenv("SystemRoot") ?: "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+private val portableTarget: Path?
+    get() = runCatching {
+        Path.of(System.getenv("ZIOPS_PORTABLE_PATH") ?: return null).toAbsolutePath().normalize().takeIf {
+            it.fileName.toString().endsWith(".exe", true) && Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS)
+        }
+    }.getOrNull()
+private fun appUpdateProcess(name: String, args: Map<String, String>): ProcessBuilder {
+    val script = checkNotNull(AppUpdateModel::class.java.getResourceAsStream("/$name")) { "Нет компонента установки." }
+        .use { it.readAllBytes().decodeToString() }
+    val encoded = Base64.getEncoder().encodeToString(script.toByteArray(StandardCharsets.UTF_16LE))
+    return ProcessBuilder(powershell.toString(), "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded)
+        .apply { environment().putAll(args) }
+}
+private fun updateMarker(settings: Settings): Path = settings.file.toAbsolutePath().normalize().resolveSibling("app-update-pending.json")
+private data class DownloadedUpdate(val executable: Path, val hash: String, val directory: Path)
+private fun mb(n: Long) = String.format(Locale.forLanguageTag("ru-RU"), "%.1f МБ", n.coerceAtLeast(0) / 1_000_000.0)
+internal data class UpdateTransfer(val read: Long, val total: Long, val perSecond: Long)
+private fun downloadAppRelease(release: AppRelease, manifest: VerifiedAppManifest, target: Path, progress: (UpdateTransfer) -> Unit): DownloadedUpdate {
+    check(release.bytes in 1..MAX_ASSET)
+    val dir = Files.createTempDirectory(target.parent, ".ziops-update-")
+    val output = dir.resolve("replacement.exe")
+    try {
+        val md = MessageDigest.getInstance("SHA-256")
+        val connection = downloadConnection(checkNotNull(release.asset))
+        try {
+            val reportedLength = connection.contentLengthLong
+            check(reportedLength == -1L || reportedLength == release.bytes) { "Размер файла не совпал с GitHub." }
+            connection.inputStream.use { input -> Files.newOutputStream(output).use { out ->
+                val buffer = ByteArray(64 * 1024)
+                var read = 0L
+                val start = System.nanoTime()
+                var last = start
+                while (true) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    read += n
+                    check(read <= release.bytes) { "Скачано больше данных, чем заявлено." }
+                    out.write(buffer, 0, n)
+                    md.update(buffer, 0, n)
+                    val now = System.nanoTime()
+                    if (now - last >= 250_000_000 || read == release.bytes) {
+                        progress(UpdateTransfer(read, release.bytes, (read * 1e9 / (now - start).coerceAtLeast(1)).toLong()))
+                        last = now
+                    }
+                }
+                check(read == release.bytes) { "Загрузка прервалась." }
+            } }
+        } finally { connection.disconnect() }
+        val hash = md.digest().joinToString("") { "%02x".format(it) }
+        check(manifest.bytes == release.bytes && MessageDigest.isEqual(manifest.sha.encodeToByteArray(), hash.encodeToByteArray())) { "Контрольная сумма файла не совпала с подписанным манифестом." }
+        return DownloadedUpdate(output, hash, dir)
+    } catch (error: Exception) {
+        runCatching { Files.deleteIfExists(output); Files.deleteIfExists(dir) }
+        throw error
+    }
+}
+internal data class AppWhatsNewState(val old: String, val current: String, val notes: String)
+internal class AppUpdateModel(private val settings: Settings) {
+    private var applicationScope: CoroutineScope? = null
+    fun bindScope(value: CoroutineScope) { applicationScope = value }
+    fun startInstall(otherBusy: () -> Boolean, saveBefore: () -> Boolean, exit: () -> Unit) {
+        applicationScope?.launch { install(otherBusy, saveBefore, exit) }
+    }
+    var release by mutableStateOf<AppRelease?>(null)
+        private set
+    var whatsNew by mutableStateOf<AppWhatsNewState?>(null)
+        private set
+    var progress by mutableStateOf<UpdateTransfer?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    val log = mutableStateListOf<String>()
+    private var later = false
+    val blocker: String?
+        get() = when {
+            trustedReleaseKey == null -> "В этой сборке нет доверенного ключа обновлений."
+            release?.channel == "beta" && settings["app_update_channel"] != "beta" -> "Для этого релиза нужен канал «Бета»."
+            portableTarget == null || System.getenv("ZIOPS_PORTABLE_PID")?.toLongOrNull() == null -> "Нужен запуск из исходного переносного EXE."
+            release?.asset == null || (release?.bytes ?: 0L) !in 1..MAX_ASSET -> "В релизе нет переносного ZI-Ops.exe."
+            release?.manifest == null || release?.signature == null -> "В релизе нет подписанного манифеста."
+            else -> null
+        }
+    suspend fun refresh() {
+        if (later || busy) return
+        val selected = settings["app_update_channel"]
+        if (selected != "beta" && release?.channel == "beta") release = null
+        val candidate = try { runInterruptible(Dispatchers.IO) { discoverAppRelease(selected == "beta") } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { return }
+        if (!later && !busy && selected == settings["app_update_channel"]) {
+            val skip = settings["app_update_skip"]
+            release = candidate?.takeUnless { it.tag == skip || it.version == skip }
+        }
+    }
+    fun later() { later = true; release = null }
+    fun skip() {
+        val tag = release?.tag ?: return
+        settings.set("app_update_skip", tag)
+        try { settings.save() }
+        catch (_: Exception) { log += "Не удалось сохранить выбор."; return }
+        release = null
+    }
+    fun loadWhatsNew() {
+        val marker = updateMarker(settings)
+        val state = runCatching {
+            if (!Files.isRegularFile(marker) || Files.size(marker) > 400_000) return
+            val obj = json.parseToJsonElement(Files.readString(marker)) as JsonObject
+            if (obj.string("current") != APP_VERSION) return
+            AppWhatsNewState(obj.string("old"), APP_VERSION, obj.string("notes"))
+        }.getOrNull() ?: return
+        whatsNew = state
+    }
+    fun acknowledgeStartup() {
+        val ack = System.getenv("ZIOPS_UPDATE_ACK") ?: return
+        if (System.getenv("ZIOPS_UPDATE_VERSION") != APP_VERSION) return
+        runCatching {
+            val target = portableTarget ?: return
+            val path = Path.of(ack).toAbsolutePath().normalize()
+            check(path.fileName.toString() == "ready" && path.parent.parent == target.parent)
+            check(path.parent.fileName.toString().startsWith(".ziops-update-"))
+            check(!Files.isSymbolicLink(path.parent))
+            Files.createFile(path)
+        }
+    }
+    fun continueAfterUpdate() {
+        try { Files.deleteIfExists(updateMarker(settings)); whatsNew = null }
+        catch (_: Exception) { whatsNew = null }
+    }
+    suspend fun install(otherBusy: () -> Boolean, saveBefore: () -> Boolean, exit: () -> Unit) {
+        val chosen = release ?: return
+        if (otherBusy() || busy || blocker != null) return
+        val target = portableTarget ?: return
+        val pid = System.getenv("ZIOPS_PORTABLE_PID")?.toLongOrNull() ?: return
+        val key = trustedReleaseKey ?: return
+        var fetched: DownloadedUpdate? = null
+        var handedOff = false
+        busy = true
+        progress = UpdateTransfer(0, chosen.bytes, 0)
+        log.clear()
+        log += "Проверяю манифест релиза."
+        try {
+            val manifest = runInterruptible(Dispatchers.IO) {
+                val signedBytes = readReleaseMetadata(checkNotNull(chosen.manifest), MAX_MANIFEST)
+                val signature = readReleaseMetadata(checkNotNull(chosen.signature), SIGNATURE_SIZE)
+                verifyReleaseManifest(chosen, signedBytes, signature, key)
+            }
+            log += "Скачиваю ZI-Ops.exe."
+            coroutineScope {
+                fetched = runInterruptible(Dispatchers.IO) {
+                    downloadAppRelease(chosen, manifest, target) { transfer -> launch { progress = transfer } }
+                }
+            }
+            val file = checkNotNull(fetched)
+            log += "Проверяю файл по подписанному манифесту."
+            check(MessageDigest.isEqual(file.hash.encodeToByteArray(), manifest.sha.encodeToByteArray()))
+            val env = mapOf("ZI_UP_FILE" to file.executable.toString(),
+                "ZI_UP_SHA" to manifest.sha, "ZI_UP_VERSION" to chosen.version)
+            runInterruptible(Dispatchers.IO) {
+                val process = appUpdateProcess("app-update-verify.ps1", env)
+                    .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+                try {
+                    check(process.waitFor(45, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0) {
+                        "Контрольная сумма, название или версия файла не подтверждены."
+                    }
+                } finally { if (process.isAlive) process.destroyForcibly() }
+            }
+            check(!otherBusy()) { "Другая операция ещё активна. Рабочий EXE не заменён." }
+            check(chosen.channel != "beta" || settings["app_update_channel"] == "beta") {
+                "Канал изменён. Бета-версия не установлена."
+            }
+            check(saveBefore()) { "Сохранение настроек отменено." }
+            log += "Готовлю замену EXE и перезапуск."
+            val details = buildJsonObject { put("old", APP_VERSION); put("current", chosen.version); put("notes", manifest.notes) }
+            val stageMarker = file.directory.resolve("what-new.json")
+            Files.writeString(stageMarker, details.toString())
+            val handoff = appUpdateProcess("app-update-install.ps1", env + mapOf(
+                "ZI_UP_TARGET" to target.toString(), "ZI_UP_PID" to pid.toString(), "ZI_UP_OLD_VERSION" to APP_VERSION,
+                "ZI_UP_MARKER" to updateMarker(settings).toString()))
+                .redirectErrorStream(true).redirectOutput(file.directory.resolve("install.log").toFile()).start()
+            check(handoff.isAlive) { "Не удалось запустить помощник обновления." }
+            handedOff = true
+            exit()
+        } catch (error: CancellationException) { throw error }
+        catch (error: Exception) { log += "Обновление не установлено: ${error.message ?: "ошибка"}" }
+        finally {
+            if (!handedOff) {
+                fetched?.let { runCatching {
+                    Files.deleteIfExists(it.executable)
+                    Files.deleteIfExists(it.directory.resolve("what-new.json"))
+                    Files.deleteIfExists(it.directory.resolve("install.log"))
+                    Files.deleteIfExists(it.directory)
+                } }
+                busy = false
+            }
+        }
+    }
+}
+
+@Composable internal fun AppUpdateEffects(model: AppUpdateModel, updateChannel: String = "") {
+    val scope = rememberCoroutineScope()
+    SideEffect { model.bindScope(scope) }
+    LaunchedEffect(model) {
+        model.loadWhatsNew()
+        delay(700)
+        model.acknowledgeStartup()
+    }
+    LaunchedEffect(model, updateChannel) {
+        while (true) { model.refresh(); delay(6 * 60 * 60 * 1000L) }
+    }
+}
+
+@Composable internal fun AppUpdateView(model: AppUpdateModel, otherBusy: () -> Boolean, goBack: () -> Unit,
+                                      saveBefore: () -> Boolean, exit: () -> Unit) {
+    val item = model.release
+    if (item == null) { LaunchedEffect(Unit) { goBack() }; return }
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Доступно обновление", style = MaterialTheme.typography.titleLarge)
+        Text("$APP_VERSION → ${item.version}", style = MaterialTheme.typography.headlineMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(enabled = model.blocker == null && !otherBusy() && !model.busy,
+                onClick = { model.startInstall(otherBusy, saveBefore, exit) }) { Text("Обновить") }
+            OutlinedButton(enabled = !model.busy, onClick = { model.later(); goBack() }) { Text("Напомнить позже") }
+            OutlinedButton(enabled = !model.busy, onClick = { model.skip(); if (model.release == null) goBack() }) { Text("Пропустить") }
+        }
+        val blocker = model.blocker
+        if (blocker != null) Text(blocker)
+        else if (otherBusy()) Text("Установка недоступна, пока выполняется операция.")
+        model.progress?.let { transfer ->
+            val fraction = (transfer.read.toDouble() / transfer.total.coerceAtLeast(1)).coerceIn(0.0, 1.0).toFloat()
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            Text("${mb(transfer.read)} из ${mb(transfer.total)} · осталось ${mb(transfer.total - transfer.read)} · ${mb(transfer.perSecond)}/с")
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            for (line in model.log) Text(line)
+        }
+    }
+}
+
+@Composable internal fun AppWhatsNew(model: AppUpdateModel) {
+    val item = model.whatsNew ?: return
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Что нового: ${item.old} → ${item.current}") },
+        text = { Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+            Text(item.notes.ifBlank { "Список изменений не опубликован." })
+        } },
+        confirmButton = { Button(onClick = model::continueAfterUpdate) { Text("Продолжить") } },
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+    )
+}
+
+internal fun appUpdateSelfTest() {
+    fun gh(tag: String, preview: Boolean = false, owner: String = UPDATE_REPO): JsonObject = buildJsonObject {
+        put("tag_name", tag); put("draft", false); put("prerelease", preview)
+        putJsonArray("assets") {
+            for ((name, size) in listOf(INSTALL_ASSET to 10, MANIFEST_ASSET to 300, SIGNATURE_ASSET to 384)) {
+                addJsonObject {
+                    put("name", name); put("size", size); put("state", "uploaded")
+                    put("browser_download_url", "https://github.com/$owner/releases/download/$tag/$name")
+                }
+            }
+        }
+    }
+    val stable = gh("ver-2_3_4_0")
+    val beta = gh("dev-ver-2_3_4_1", true)
+    val raw = JsonArray(listOf(beta, stable)).toString()
+    val first = checkNotNull(selectAppRelease(raw, "2.3.3.0", false))
+    check(first.version == "2.3.4.0" && first.channel == "stable" && first.asset != null)
+    val second = checkNotNull(selectAppRelease(raw, "2.3.4.0", true))
+    check(second.version == "2.3.4.1" && second.channel == "beta" && second.asset != null)
+    check(selectAppRelease(raw, "2.3.4.0", false) == null)
+    check(selectAppRelease(raw, "2.3.4.1", true) == null)
+    check(selectAppRelease(JsonArray(listOf(gh("ver-2_3_4_0", owner = "different/Repo"))).toString(),
+        "2.3.3.0", false)?.asset == null)
+    check(selectAppRelease(JsonArray(listOf(gh("ver-2_3_4_0", true))).toString(), "2.3.3.0", false) == null)
+    // An ephemeral fixture key, never persisted, shipped, or used to sign a release.
+    val fixture = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }.generateKeyPair()
+    fun manifest(release: AppRelease, channel: String = release.channel, asset: String = INSTALL_ASSET) = buildJsonObject {
+        put("tag", release.tag); put("channel", channel); put("version", release.version); put("asset", asset)
+        put("sha256", "9".repeat(64)); put("size", release.bytes); put("notes", "Тестовое изменение.")
+    }.toString().encodeToByteArray()
+    fun sign(body: ByteArray) = java.security.Signature.getInstance("SHA256withRSA").run {
+        initSign(fixture.private); update(body); sign()
+    }
+    val firstBytes = manifest(first)
+    val firstSig = sign(firstBytes)
+    check(verifyReleaseManifest(first, firstBytes, firstSig, fixture.public).notes == "Тестовое изменение.")
+    val secondBytes = manifest(second)
+    check(verifyReleaseManifest(second, secondBytes, sign(secondBytes), fixture.public).bytes == 10L)
+    check(runCatching { verifyReleaseManifest(first, secondBytes, sign(secondBytes), fixture.public) }.isFailure)
+    check(runCatching { verifyReleaseManifest(first, firstBytes + 0x20.toByte(), firstSig, fixture.public) }.isFailure)
+    check(runCatching { verifyReleaseManifest(first, firstBytes, ByteArray(SIGNATURE_SIZE), fixture.public) }.isFailure)
+    val wrongChannel = manifest(first, channel = "beta")
+    check(runCatching { verifyReleaseManifest(first, wrongChannel, sign(wrongChannel), fixture.public) }.isFailure)
+    val wrongAsset = manifest(first, asset = "Replacement.exe")
+    check(runCatching { verifyReleaseManifest(first, wrongAsset, sign(wrongAsset), fixture.public) }.isFailure)
+}
