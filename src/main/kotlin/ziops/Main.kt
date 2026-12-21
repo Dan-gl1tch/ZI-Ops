@@ -22,6 +22,24 @@ import javax.swing.JFileChooser
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.awt.Desktop
+import java.awt.GraphicsEnvironment
+import java.awt.Toolkit
+
+// AWT provides logical desktop coordinates, including taskbar insets and display scaling.
+private data class StartupWindow(val position: WindowPosition, val width: Int, val height: Int)
+
+private fun startupWindow(): StartupWindow = runCatching {
+    val screen = GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration
+    val bounds = screen.bounds
+    val insets = Toolkit.getDefaultToolkit().getScreenInsets(screen)
+    val availableWidth = (bounds.width - insets.left - insets.right).coerceAtLeast(1)
+    val availableHeight = (bounds.height - insets.top - insets.bottom).coerceAtLeast(1)
+    val width = (minOf(1280, availableWidth * 92 / 100)).coerceAtLeast(1)
+    val height = (minOf(960, availableHeight * 92 / 100)).coerceAtLeast(1)
+    val x = bounds.x + insets.left + (availableWidth - width) / 2
+    val y = bounds.y + insets.top + (availableHeight - height) / 2
+    StartupWindow(WindowPosition(x.dp, y.dp), width, height)
+}.getOrElse { StartupWindow(WindowPosition(Alignment.Center), 1100, 760) }
 
 val green = Color(0xFFA6E3A1)
 val yellow = Color(0xFFF9E2AF)
@@ -136,7 +154,8 @@ fun main(args: Array<String>) {
             }
         }
         DisposableEffect(Unit) { onDispose { m.close() } }
-        Window(onCloseRequest = { if (m.saveBeforeExit()) { m.close(); exitApplication() } }, title = if (APP_RELEASE_CHANNEL == "dev") "ZI-Ops Dev" else "ZI-Ops", icon = painterResource("zi-ops.png"), state = rememberWindowState(width = 1066.dp, height = 940.dp)) {
+        val initialWindow = remember { startupWindow() }
+        Window(onCloseRequest = { if (m.saveBeforeExit()) { m.close(); exitApplication() } }, title = if (APP_RELEASE_CHANNEL == "dev") "ZI-Ops Dev" else "ZI-Ops", icon = painterResource("zi-ops.png"), state = rememberWindowState(position = initialWindow.position, width = initialWindow.width.dp, height = initialWindow.height.dp)) {
             MaterialTheme(colorScheme = if (m.dark) OriginalDark else OriginalLight, typography = OriginalTypography) {
                 if (!uiSelfTest) AppWhatsNew(updates)
                 if (m.ftpResult != null) FtpResultWindow(m)
