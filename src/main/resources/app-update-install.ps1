@@ -1,3 +1,9 @@
+function Get-ZIOpsHash([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+    finally { $sha.Dispose(); $stream.Dispose() }
+}
 $ErrorActionPreference = 'Stop'
 $didReplace = $false
 $confirmed = $false
@@ -24,7 +30,7 @@ try {
     $marker = [IO.Path]::GetFullPath($env:ZI_UP_MARKER)
     if ([IO.Path]::GetFileName($marker) -ne 'app-update-pending.json') { throw 'Invalid update marker' }
     if (-not $old.WaitForExit(60000)) { throw 'Previous application did not exit' }
-    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $env:ZI_UP_SHA) { throw 'Replacement changed' }
+    if ((Get-ZIOpsHash $file) -ne $env:ZI_UP_SHA) { throw 'Replacement changed' }
     $newInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($file)
     $newVersion = '{0}.{1}.{2}.{3}' -f $newInfo.FileMajorPart,$newInfo.FileMinorPart,$newInfo.FileBuildPart,$newInfo.FilePrivatePart
     if ($newInfo.ProductName -ne 'ZI-Ops' -or $newInfo.LegalCopyright -ne 'danilmine_D47' -or $newVersion -ne $env:ZI_UP_VERSION) {
